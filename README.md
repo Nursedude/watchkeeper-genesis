@@ -42,7 +42,8 @@ firmware's own code, with sample values.*
 | 7 | clock, PCF8523 with battery | I2C 0x68, stored as UTC |
 | 8 | empty | |
 
-**Unplug the USB before fitting or pulling a module,** and check which way round it goes.
+**Unplug the USB, and the battery if one is fitted, before fitting or pulling a module.** With a
+battery in, pulling the USB does not turn the board off. Check which way round the module goes.
 [What we learned](docs/LESSONS.md) says why.
 
 Three of the parts, by Axiometa's own numbers: the
@@ -176,7 +177,7 @@ Genesis board. What it has to allow for:
 - **GPS antenna:** a clear view of the sky, so nothing metal above it.
 - **Temperature sensor:** outside air, away from the board's own heat.
 - **Screen and knob:** both on the front, usable without opening the case.
-- **USB:** reachable, because modules must only be moved with it unplugged.
+- **USB and battery plug:** both reachable, because modules must only be moved with both unplugged.
 - **Clock battery:** replaceable.
 - **A spare port or two,** so a module can be added later.
 
