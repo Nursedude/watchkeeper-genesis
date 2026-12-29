@@ -52,7 +52,9 @@ Three of the parts, by Axiometa's own numbers: the
 module also needs its battery.
 
 **It stops when its USB power stops.** Today it is powered by the computer it watches, so if
-that computer loses power, Watchkeeper goes dark with it. The Genesis One can take a battery; we have not tried ours yet.
+that computer loses power, Watchkeeper goes dark with it. The Genesis One can take a battery: with
+a LiPo cell fitted, ours ran for six minutes with the USB out and did not restart. Longer runs
+are still to do.
 
 ## One line of output
 
@@ -89,14 +91,23 @@ Some readings have a state of their own:
 | power `low` | under 3 V, after a supply was seen or while current flows |
 | power `over_range` | at or past 3.2 A, the end of the chip's range: the amps are `null` |
 
-**New in v0.6, not on a board yet:** a `batt` block for a single LiPo cell on the board's own
-connector, for example
-`"batt":{"st":"ok","v":4.05,"host":true,"away_n":1,"away_s":300,"away_min_v":3.92}`.
-`v` is the voltage on the battery line: `none` under 2.5 V, `low` under 3.4 V, `high` over
-4.4 V. `host` says whether a computer is on the USB. With USB in and no cell fitted, the charger may hold that line up by itself, so `ok`
-is not proof of a battery. The proof is `away_s`: how many seconds the board last ran with no
-computer on its USB, and `away_min_v`, the lowest voltage in that time. A plain charger does
-not count as a computer. A restart forgets both. The output above is from v0.5.
+**New in v0.6: the board's own battery.** A `batt` block for a single LiPo cell on the
+Genesis One's connector, for example
+`"batt":{"st":"ok","v":4.05,"host":true,"away_n":1,"away_s":373,"away_min_v":3.85}`.
+`v` is the voltage on the battery line. The output above is from v0.5.
+
+| batt | Meaning |
+|---|---|
+| `ok` | 3.4 to 4.4 V, and steady |
+| `unsure` | the first 15 s, or 15 s after a sudden drop, such as the USB being pulled |
+| `none` | under 2.5 V, or the line keeps dropping by about 0.1 V: that is the charger with no battery |
+| `low`, `high` | under 3.4 V; over 4.4 V, more than one cell can give |
+
+With USB in and no battery, the charger alone shows a healthy-looking 4 V. The steadiness test
+tells the two apart on our board with our cell. **We have tried one board and one cell.**
+`host` says whether a computer is on the USB; a plain charger does not count as one.
+`away_s` is how many seconds the board last ran with no computer, and `away_min_v` the lowest
+voltage in that time. A restart forgets both.
 
 **Coming from v0.4:** `overflow` is gone and `shunt_ohm_assumed` is now `shunt_ohm`. A stopped
 clock was `ok` with no time; it is now `not_set`.

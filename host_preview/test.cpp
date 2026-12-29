@@ -48,7 +48,20 @@ int main() {
   eq("GPS ok, count fresh", countKnown("ok", "ok"), 1); eq("GPS ok, count old", countKnown("ok", "stale"), 0); eq("GPS old, count old", countKnown("stale", "stale"), 1);
   eq("GPS old, count gone", countKnown("stale", "missing"), 0); eq("GPS gone", countKnown("missing", "ok"), 0);
 
-  is("no cell", cellState(0.02f), "none"); is("flat cell", cellState(3.1f), "low"); is("edge", cellState(3.4f), "ok"); is("full cell", cellState(4.2f), "ok"); is("more than one cell can give", cellState(4.9f), "high");
+  // Recorded on our Genesis One, 2026-12-29 08:41: USB in, NO cell fitted, one value a second.
+  static const float EMPTY[] = {4.12f, 4.02f, 4.01f, 4.03f, 4.04f, 4.08f, 4.08f, 4.10f, 4.06f, 3.98f, 3.98f, 4.05f, 4.08f, 4.12f, 3.98f, 4.03f, 4.04f, 4.06f, 4.09f, 4.11f, 4.14f, 3.99f, 4.02f, 4.03f, 4.05f, 4.11f, 4.13f, 4.01f, 4.02f, 4.02f, 4.05f, 4.09f, 4.09f, 4.12f, 3.99f, 4.01f, 4.01f, 4.04f, 4.06f, 4.09f, 4.10f, 3.99f, 4.01f, 4.03f, 4.04f, 4.06f, 4.11f, 4.13f, 3.98f, 4.02f, 4.04f, 4.05f, 4.09f, 4.13f, 3.99f, 4.00f, 4.04f, 4.07f, 4.10f, 4.14f};
+  auto held = [](float v, int s) { Cell c; for (int i = 0; i <= s; i++) c.hit(v, i * 1000); return c.st(s * 1000LL); };
+  is("nothing on the line", held(0.02f, 60), "none"); is("flat cell", held(3.1f, 60), "low"); is("edge", held(3.4f, 60), "ok"); is("full cell", held(4.2f, 60), "ok"); is("more than one cell can give", held(4.9f, 60), "high");
+  is("never read", Cell().st(5000), "none"); is("just started", held(4.0f, 5), "unsure"); is("a flat cell is said at once", held(3.1f, 0), "low");
+  { Cell c; int64_t T = 0; int oks = 0, nones = 0, late = 0; for (int r = 0; r < 60; r++) for (float v : EMPTY) { c.hit(v, T); oks += isOk(c.st(T)); bool no = !strcmp(c.st(T), "none"); nones += no; if (T > 25000) late += !no; T += 1000; }
+    eq("no cell, an hour of the recording: never ok", oks, 0); eq("and after 25 s always none", late, 0);
+    for (int i = 0; i < 60; i++, T += 1000) c.hit(4.0f, T); is("then a cell goes in", c.st(T - 1000), "ok"); }
+  { Cell c; int64_t T = 0; for (int i = 0; i < 60; i++, T += 1000) c.hit(4.05f, T);
+    c.hit(3.90f, T); is("USB pulled: one drop is not a missing cell", c.st(T), "unsure"); for (int i = 0; i < 16; i++) { T += 1000; c.hit(3.90f, T); } is("and is over in 15 s", c.st(T), "ok");
+    int none = 0; for (int i = 0; i < 4 * 3600; i++) { T += 1000; c.hit(3.90f - i * 0.00003f + (i % 3) * 0.02f, T); none += !isOk(c.st(T)); } eq("a cell running down with 0.04 V of noise stays ok", none, 0); }
+
+  Knob k2; eq("no turn", k2.clicks(0), 0); eq("half a click", k2.clicks(1), 0); eq("one click, one page", k2.clicks(2), 1); eq("three fast clicks", k2.clicks(8), 3); eq("back one", k2.clicks(6), -1); eq("half back", k2.clicks(5), 0); eq("and forward again", k2.clicks(6), 0);
+  is("45 s", span(45, b, sizeof b), "45s"); is("374 s", span(374, b, sizeof b), "6m14s"); is("an hour", span(3600, b, sizeof b), "1h00m"); is("four days", span(4 * 86400 + 7300, b, sizeof b), "4d02h");
   Away y; y.tick(true, 1000, 4.1f); eq("computer there", y.n, 0);
   y.tick(false, 2000, 4.0f); y.tick(true, 3000, 4.1f); eq("a missed beat is not a gap", y.n, 0); eq("and leaves no time", (long)y.ms, 0);
   y.tick(false, 10000, 4.00f); y.tick(false, 200000, 3.70f); y.tick(false, 309000, 3.85f); y.tick(true, 310000, 4.1f); y.tick(true, 400000, 3.2f);

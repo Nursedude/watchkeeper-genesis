@@ -61,9 +61,40 @@ static bool countKnown(const char *gps, const char *count) {
   return isOk(gps) ? isOk(count) : !isGone(gps) && !isGone(count);
 }
 
-// The board's own battery line, for a single LiPo cell. This is the voltage on that line, not
-// proof of a battery: with USB in and no cell fitted, the charger may hold it up by itself.
-static const char *cellState(float v) { return v < 2.5f ? "none" : v < 3.4f ? "low" : v <= 4.4f ? "ok" : "high"; }
+// The board's own battery line, for a single LiPo cell. With USB in and no cell fitted the
+// charger drives that line by itself, at a voltage that looks healthy: 3.98 to 4.14 V, "ok" in
+// every report of our first test. But it climbs and then drops about 0.1 V, again every 5 to
+// 8 s. A cell holds it still. So: three sudden drops in 30 s = no cell. One drop can be a plug
+// going in or out, and then, or just after the start, the answer is "unsure" for 15 s.
+// Measured on one board with one cell. Another charger may behave differently.
+struct Cell {
+  float v = 0; int64_t start = -1, fall[3] = {-100000, -100000, -100000};   // the last three drops, newest first
+  void hit(float now, int64_t t) {
+    if (start < 0) start = t; else if (v - now >= 0.0595f) { fall[2] = fall[1]; fall[1] = fall[0]; fall[0] = t; }
+    v = now;
+  }
+  const char *st(int64_t t) const {
+    if (start < 0 || v < 2.5f || t - fall[2] <= 30000) return "none";
+    if (v < 3.4f) return "low";                              // a warning does not wait
+    if (v > 4.4f) return "high";
+    return t - start < 15000 || t - fall[0] < 15000 ? "unsure" : "ok";
+  }
+};
+
+// The knob gives two signal edges per click (counted on ours: at four, it took two clicks to
+// turn one page). Edges that do not make a whole click yet are kept for the next look.
+static const int KNOB_EDGES = 2;
+struct Knob {
+  int32_t used = 0;
+  int clicks(int32_t edges) { int d = (edges - used) / KNOB_EDGES; used += d * KNOB_EDGES; return d; }
+};
+
+// Seconds as at most six letters: 45s, 6m14s, 12h34m, 3d04h.
+static const char *span(long s, char *o, size_t n) {
+  if (s < 60) snprintf(o, n, "%lds", s); else if (s < 3600) snprintf(o, n, "%ldm%02lds", s / 60, s % 60);
+  else if (s < 86400) snprintf(o, n, "%ldh%02ldm", s / 3600, s / 60 % 60); else snprintf(o, n, "%ldd%02ldh", s / 86400, s / 3600 % 24);
+  return o;
+}
 
 // How long the board ran with no computer on its USB, and the lowest the battery line went.
 // Kept in memory and sent once a computer is back; a restart forgets it. A gap under 3 s is

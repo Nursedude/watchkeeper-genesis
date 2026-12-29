@@ -3,7 +3,7 @@
 // One JSON line per second over USB, and the same values on the screen.
 // Every reading is "ok", "stale" (last good value is old) or "missing" (null: no
 // value is ever invented). Time can also be "no_fix", the clock "not_set", and power "no_supply",
-// "low" or "over_range": see readings.h. "age_ms" is how old a reading is. The knob changes the view, never a setting. Position is never parsed, printed or shown.
+// "low" or "over_range"; the battery "none", "unsure", "low" or "high": see readings.h. "age_ms" is how old a reading is. The knob changes the view, never a setting. Position is never parsed, printed or shown.
 #include <Wire.h>
 #include <SPI.h>
 #include <HardwareSerial.h>
@@ -96,7 +96,7 @@ static void pwrRead() {
 }
 // The pin sees half the battery line. Mean of 16: one reading is noisy.
 static float cellRead() { uint32_t mv = 0; for (int i = 0; i < 16; i++) mv += analogReadMilliVolts(VBAT_SENSE); return mv / 8000.0f; }
-static Away away;
+static Away away; static Cell cell;
 static Track tRtc; static bool rtcSet = false, rtcBatt = false, rtcLow = false; static char rtcTime[20] = "";
 static int bcd(uint8_t v) { return (v >> 4) * 10 + (v & 15); }
 static void rtcRead() {
@@ -149,9 +149,9 @@ static void IRAM_ATTR onKnob() {
 static void IRAM_ATTR onPress() { uint32_t t = millis(); if (t - pressAt > 200 && !digitalRead(KNOB_SW)) presses = presses + 1; pressAt = t; }
 static Page page = HOME; static long turns = 0;
 static bool knobFeed() {                                   // true = the view changed
-  static int32_t used = 0; static uint32_t pressed = 0; bool ch = false;
-  int32_t d = (quad - used) / 4;                           // 4 edges per click
-  if (d) { used += d * 4; turns += d; page = (Page)(((page + d) % PAGES + PAGES) % PAGES); ch = true; }
+  static Knob knob; static uint32_t pressed = 0; bool ch = false;
+  int d = knob.clicks(quad);
+  if (d) { turns += d; page = (Page)(((page + d) % PAGES + PAGES) % PAGES); ch = true; }
   if (presses != pressed) { pressed = presses; page = HOME; ch = true; }
   return ch;
 }
@@ -190,7 +190,8 @@ static void show() { draw(canvas, page, view); lcd.drawRGBBitmap(0, 0, canvas.ge
 // to ask for a moment it cuts what does not fit. So: room for three lines, and a line that
 // does not fit is skipped, which shows as a gap in "seq". With nobody listening only the
 // newest line is kept, so a reader is not handed old ones as new. One line can still arrive
-// cut: when a reader stops for many seconds, or starts in the middle of one.
+// cut: when a reader stops for many seconds, starts in the middle of one, or when the USB code
+// reads "unplugged" for a moment on a good cable. The checksum in the line is there for those.
 static const size_t USB_ROOM = 2048;
 static void sendLine(char *s, int n) {                     // s has room for two more
   s[n++] = '\r'; s[n++] = '\n';
@@ -245,8 +246,8 @@ void loop() {
   w.fix = fix; w.bad = badSum; w.pulses = ppsN; w.raw = rawN; w.reopens = reopens;
   w.seen = countKnown(sg, tGsv.st(T, 7000, 30000)) ? sats.seen() : -1;
   w.used = countKnown(sg, tGga.st(T, 2500, 30000)) && used.length() ? (int)used.toInt() : -1;
-  w.cell = cellRead(); w.cellSt = cellState(w.cell); w.host = Serial.isPlugged();   // a computer; a plain charger does not count
-  away.tick(w.host, T, w.cell); w.awayN = away.n; w.awayS = (long)(away.ms / 1000); w.awayLow = away.low;
+  cell.hit(cellRead(), T); w.cell = cell.v; w.cellSt = cell.st(T); w.host = Serial.isPlugged();   // a computer; a plain charger does not count
+  away.tick(w.host, T, w.cell); w.awayN = away.n; w.awayS = (long)(away.ms / 1000); w.awayLow = away.low; w.alone = away.out && away.counted;
   w.c = degC; w.rh = rh; w.v = pwr.v; w.a = pwr.a; w.over = pwr.over; w.shunt = SHUNT_OHM;
   w.rtcSet = rtcSet; w.rtcBatt = rtcBatt; w.rtcLow = rtcLow; strcpy(w.rtcUtc, rtcTime);
   w.seq = ++seq; w.upMs = T; w.page = (int)page; w.turns = turns; w.presses = presses; w.version = VERSION; w.why = resetWhy(); w.whyBad = resetBad(w.why);
