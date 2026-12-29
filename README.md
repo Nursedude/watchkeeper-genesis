@@ -25,11 +25,11 @@ It has not been in the field, and it has no case yet.
 | Part | Tried on the real board | Not tried yet |
 |---|---|---|
 | Data line | 24 hours, 86,400 of 86,400 readings (v0.1); 6 hours, 21,600 of 21,600, none damaged (v0.5) | v0.6 for 6 hours: running now; a week without a break |
-| GPS, clock, climate, power chip | read ok; each one pulled out by hand until it said missing (v0.1 to v0.3) | pulling them out again on v0.5 or v0.6 |
+| GPS, clock, climate, power chip | read ok; each one pulled out by hand until it said missing (v0.1 to v0.3). **Plugging the GPS back in with the power on restarted the board once** | pulling them out again on v0.5 or v0.6 |
 | Power monitor | the chip answers, and says `no_supply` with nothing connected | **a real supply**, so `low`, `over_range` and the volts and amps themselves |
 | Clock module | kept the time with the power off, and matched the GPS to the second (v0.4) | `not_set` since v0.5 |
 | Screen and knob | one click turns one page (v0.6) | a second board |
-| Battery | 6 minutes with the USB out, no restart; says `none` with no battery (v0.6) | running it down to empty, `low`, a full charge, a second battery |
+| Battery | 6 minutes with the USB out, no restart (an early v0.6 build), and 76 seconds on a later one; says `none` with no battery (v0.6 as released) | running it down to empty, `low`, a full charge, a second battery |
 
 The rules behind every state, and every screen page, are also tested on a computer with each change.
 What changed in each version is in the [version history](#version-history).
