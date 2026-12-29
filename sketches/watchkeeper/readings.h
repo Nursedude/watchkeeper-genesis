@@ -64,7 +64,7 @@ static bool countKnown(const char *gps, const char *count) {
 // The board's own battery line, for a single LiPo cell. With USB in and no cell fitted the
 // charger drives that line by itself, at a voltage that looks healthy: 3.98 to 4.14 V, "ok" in
 // every report of our first test. But it climbs and then drops about 0.1 V, again every 5 to
-// 8 s. A cell holds it still. So: three sudden drops in 30 s = no cell. One drop can be a plug
+// 8 s. A cell holds it still. So: three sudden drops in 30 s, above 3.8 V = no cell. One drop can be a plug
 // going in or out, and then, or just after the start, the answer is "unsure" for 15 s.
 // Measured on one board with one cell. Another charger may behave differently.
 struct Cell {
@@ -74,8 +74,9 @@ struct Cell {
     v = now;
   }
   const char *st(int64_t t) const {
-    if (start < 0 || v < 2.5f || t - fall[2] <= 30000) return "none";
-    if (v < 3.4f) return "low";                              // a warning does not wait
+    if (start < 0 || v < 2.5f) return "none";
+    if (v < 3.4f) return "low";                              // before the drops: a tired cell sags, and must say so
+    if (v >= 3.8f && t - fall[2] <= 30000) return "none";    // our charger alone never went under 3.98 V
     if (v > 4.4f) return "high";
     return t - start < 15000 || t - fall[0] < 15000 ? "unsure" : "ok";
   }

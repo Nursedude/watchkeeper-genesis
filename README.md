@@ -99,12 +99,15 @@ Genesis One's connector, for example
 | batt | Meaning |
 |---|---|
 | `ok` | 3.4 to 4.4 V, and steady |
-| `unsure` | the first 15 s, or 15 s after a sudden drop, such as the USB being pulled |
-| `none` | under 2.5 V, or the line keeps dropping by about 0.1 V: that is the charger with no battery |
+| `unsure` | the first 15 s, or 15 s after a sudden drop, such as the USB being pulled or a tired battery sagging |
+| `none` | under 2.5 V, or the line is above 3.8 V and keeps dropping by 0.06 V or more: that is the charger with no battery |
 | `low`, `high` | under 3.4 V; over 4.4 V, more than one cell can give |
 
 With USB in and no battery, the charger alone shows a healthy-looking 4 V. The steadiness test
 tells the two apart on our board with our cell. **We have tried one board and one cell.**
+It can be wrong in two ways we know of. A real battery above 3.8 V that sags 0.06 V three times
+in 30 s, or has a loose plug, reads `none`. And when a battery is taken out with the USB in,
+`ok` stands until the first drop, 5 to 8 s on our board.
 `host` says whether a computer is on the USB; a plain charger does not count as one.
 `away_s` is how many seconds the board last ran with no computer, and `away_min_v` the lowest
 voltage in that time. A restart forgets both.

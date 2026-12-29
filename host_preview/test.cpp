@@ -60,6 +60,11 @@ int main() {
     c.hit(3.90f, T); is("USB pulled: one drop is not a missing cell", c.st(T), "unsure"); for (int i = 0; i < 16; i++) { T += 1000; c.hit(3.90f, T); } is("and is over in 15 s", c.st(T), "ok");
     int none = 0; for (int i = 0; i < 4 * 3600; i++) { T += 1000; c.hit(3.90f - i * 0.00003f + (i % 3) * 0.02f, T); none += !isOk(c.st(T)); } eq("a cell running down with 0.04 V of noise stays ok", none, 0); }
 
+  // A tired cell sags when the board draws more. Found in review: it must never be called a missing one.
+  { auto sag = [](float top, const char *never, const char *want) { Cell c; int wrong = 0, seen = 0; for (int i = 0; i < 600; i++) { c.hit(i % 10 == 9 ? top - 0.07f : top, i * 1000); const char *s = c.st(i * 1000); wrong += !strcmp(s, never); if (i >= 30) seen += !strcmp(s, want); } return wrong ? -wrong : seen; };
+    eq("3.30 V, sagging 0.07 V every 10 s: always low", sag(3.30f, "none", "low"), 570); eq("3.42 V, sagging under the limit: never none", sag(3.42f, "none", "ok") >= 0, 1);
+    eq("3.70 V, sagging: not sure, never none", sag(3.70f, "none", "unsure"), 570); eq("the same: never ok", sag(3.70f, "ok", "unsure"), 570); }
+
   Knob k2; eq("no turn", k2.clicks(0), 0); eq("half a click", k2.clicks(1), 0); eq("one click, one page", k2.clicks(2), 1); eq("three fast clicks", k2.clicks(8), 3); eq("back one", k2.clicks(6), -1); eq("half back", k2.clicks(5), 0); eq("and forward again", k2.clicks(6), 0);
   is("45 s", span(45, b, sizeof b), "45s"); is("374 s", span(374, b, sizeof b), "6m14s"); is("an hour", span(3600, b, sizeof b), "1h00m"); is("four days", span(4 * 86400 + 7300, b, sizeof b), "4d02h");
   Away y; y.tick(true, 1000, 4.1f); eq("computer there", y.n, 0);
