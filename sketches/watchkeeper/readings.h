@@ -60,3 +60,22 @@ static const char *rtcState(const char *base, bool set) { return isOk(base) && !
 static bool countKnown(const char *gps, const char *count) {
   return isOk(gps) ? isOk(count) : !isGone(gps) && !isGone(count);
 }
+
+// The board's own battery line, for a single LiPo cell. This is the voltage on that line, not
+// proof of a battery: with USB in and no cell fitted, the charger may hold it up by itself.
+static const char *cellState(float v) { return v < 2.5f ? "none" : v < 3.4f ? "low" : v <= 4.4f ? "ok" : "high"; }
+
+// How long the board ran with no computer on its USB, and the lowest the battery line went.
+// Kept in memory and sent once a computer is back; a restart forgets it. A gap under 3 s is
+// not counted: the USB check can miss a beat on a healthy cable.
+struct Away {
+  uint32_t n = 0; bool out = false, counted = false; int64_t from = 0, ms = 0; float low = 0, lowNow = 0;
+  void tick(bool host, int64_t now, float v) {
+    if (host) { out = false; return; }
+    if (!out) { out = true; counted = false; from = now; lowNow = v; }
+    if (v < lowNow) lowNow = v;
+    if (now - from < 3000) return;
+    if (!counted) { counted = true; n++; }
+    ms = now - from; low = lowNow;
+  }
+};

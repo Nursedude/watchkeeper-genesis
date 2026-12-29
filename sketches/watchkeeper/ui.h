@@ -28,6 +28,7 @@ struct View {
   char gpsAge[24] = "null", ppsAge[24] = "null", timeAge[24] = "null", envAge[24] = "null", pwrAge[24] = "null", rtcAge[24] = "null";
   uint32_t seq = 0, raw = 0, reopens = 0; float shunt = 0; int page = 0;
   int64_t upMs = 0; long turns = 0; uint32_t presses = 0; const char *version = "";
+  float cell = 0; const char *cellSt = "none"; bool host = false; uint32_t awayN = 0; long awayS = 0; float awayLow = 0;   // battery line; time without a computer
   const char *why = "unknown"; bool whyBad = false; // what caused the last restart
 };
 
@@ -95,8 +96,10 @@ static void draw(GFXcanvas16 &g, Page p, const View &w) {
       put(g, 6, 68, 1, !isOk(st) || !w.rtcBatt || w.rtcLow ? YELLOW : GREEN, !isOk(st) ? "OLD reading" : !w.rtcBatt ? "battery backup OFF" : w.rtcLow ? "battery LOW" : "battery ok"); break;
     default:
       { char l[40]; snprintf(l, sizeof l, "v%s  knob %ld  press %lu", w.version, w.turns, (unsigned long)w.presses); put(g, 6, 17, 1, GREY, l); }
-      snprintf(t, sizeof t, "up %ldd %02ld:%02ld", (long)(w.upMs / 86400000), (long)(w.upMs / 3600000 % 24), (long)(w.upMs / 60000 % 60)); put(g, 6, 28, 2, col, t);
-      put(g, 6, 48, 1, GREY, "last restart:");
-      put(g, 6, 60, 2, w.whyBad || w.why[0] == 'u' && w.why[1] == 'n' ? YELLOW : col, w.why);
+      snprintf(t, sizeof t, "up %ldd %02ld:%02ld", (long)(w.upMs / 86400000), (long)(w.upMs / 3600000 % 24), (long)(w.upMs / 60000 % 60)); put(g, 6, 37, 2, col, t);
+      if (!strcmp(w.cellSt, "none")) snprintf(t, sizeof t, "batt none, %s", w.host ? "computer on" : "no computer"); else snprintf(t, sizeof t, "batt %.2fV, %s", w.cell, w.host ? "computer on" : "no computer");
+      put(g, 6, 27, 1, !strcmp(w.cellSt, "low") || !strcmp(w.cellSt, "high") ? YELLOW : GREY, t);
+      put(g, 6, 55, 1, GREY, "last restart:");
+      put(g, 6, 64, 2, w.whyBad || w.why[0] == 'u' && w.why[1] == 'n' ? YELLOW : col, w.why);
   }
 }

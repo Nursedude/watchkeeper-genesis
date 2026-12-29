@@ -6,7 +6,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from read_board import damage  # noqa: E402
 
-BLOCKS = {"v", "schema", "seq", "up_ms", "reset", "gps", "time", "env", "power", "rtc", "ui", "crc"}
+BLOCKS = {"v", "schema", "seq", "up_ms", "reset", "gps", "time", "env", "power", "rtc", "batt", "ui", "crc"}
 n = 0
 for text in sys.stdin:
     if damage(text.strip()):

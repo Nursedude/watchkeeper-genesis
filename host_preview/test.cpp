@@ -48,13 +48,21 @@ int main() {
   eq("GPS ok, count fresh", countKnown("ok", "ok"), 1); eq("GPS ok, count old", countKnown("ok", "stale"), 0); eq("GPS old, count old", countKnown("stale", "stale"), 1);
   eq("GPS old, count gone", countKnown("stale", "missing"), 0); eq("GPS gone", countKnown("missing", "ok"), 0);
 
+  is("no cell", cellState(0.02f), "none"); is("flat cell", cellState(3.1f), "low"); is("edge", cellState(3.4f), "ok"); is("full cell", cellState(4.2f), "ok"); is("more than one cell can give", cellState(4.9f), "high");
+  Away y; y.tick(true, 1000, 4.1f); eq("computer there", y.n, 0);
+  y.tick(false, 2000, 4.0f); y.tick(true, 3000, 4.1f); eq("a missed beat is not a gap", y.n, 0); eq("and leaves no time", (long)y.ms, 0);
+  y.tick(false, 10000, 4.00f); y.tick(false, 200000, 3.70f); y.tick(false, 309000, 3.85f); y.tick(true, 310000, 4.1f); y.tick(true, 400000, 3.2f);
+  eq("one gap", y.n, 1); eq("its length", (long)y.ms, 299000); eq("its lowest volts, in mV", (long)(y.low * 1000 + 0.5f), 3700);
+  y.tick(false, 500000, 3.9f); y.tick(true, 501000, 3.9f); eq("a later missed beat keeps the last gap", (long)y.ms, 299000); eq("and its volts", (long)(y.low * 1000 + 0.5f), 3700);
+  y.tick(false, 600000, 3.8f); y.tick(false, 603000, 3.8f); eq("second gap", y.n, 2); eq("starts afresh", (long)y.ms, 3000);
+
   // The data line, in every mix of states. The View is full of old values throughout: none may leak.
   static char o[1024]; int lines = 0;
   auto has = [&](const char *what, const char *part, bool want) { all++; if ((strstr(o, part) != nullptr) != want) { bad++; printf("FAIL %s: %s \"%s\" in %s\n", what, want ? "no" : "there is a", part, o); } };
   const char *const BASE[] = {"ok", "stale", "missing"}, *const TIMES[] = {"ok", "no_fix", "stale", "missing"};
   const char *const PWR[] = {"ok", "no_supply", "low", "over_range", "stale", "missing"}, *const RTCS[] = {"ok", "not_set", "stale", "missing"};
   for (const char *gp : BASE) for (const char *ti : TIMES) for (const char *en : BASE) for (const char *pw : PWR) for (const char *rt : RTCS) for (int m = 0; m < 8; m++) {
-    View x; x.version = "0.5"; x.gps = gp; x.time = ti; x.env = en; x.pwr = pw; x.rtc = rt; x.fix = true; x.seen = m & 1 ? 23 : -1; x.used = m & 1 ? 14 : -1;
+    View x; x.version = "0.6"; x.gps = gp; x.time = ti; x.env = en; x.pwr = pw; x.rtc = rt; x.fix = true; x.seen = m & 1 ? 23 : -1; x.used = m & 1 ? 14 : -1;
     x.c = 17.9f; x.rh = 67; x.v = 5.02f; x.a = 1.234f; x.over = !strcmp(pw, "over_range") || (m & 2); strcpy(x.utc, "2026-12-27T10:12:34.00Z"); strcpy(x.rtcUtc, "2026-12-27T10:12:37");
     x.rtcSet = strcmp(rt, "not_set") && !(m & 4); x.rtcBatt = m & 1; x.rtcLow = true; x.shunt = 0.1f;
     if (line(o, sizeof o, x) <= 0) { bad++; printf("FAIL the line did not fit\n"); }
@@ -65,7 +73,7 @@ int main() {
     has("fix", "\"fix\":null", isGone(gp)); has("satellites", "\"seen\":null,\"used\":null", !(m & 1));
     if (m == 3) fprintf(stderr, "%s\n", o);          // check.sh hands these to a real JSON reader
   }
-  View full; full.version = "0.5"; full.why = "power glitch"; full.seen = full.used = 999; full.v = 32; full.a = -3.2f; full.c = -20; full.rh = 100; full.rtcSet = full.rtcBatt = true;
+  View full; full.version = "0.6"; full.why = "power glitch"; full.seen = full.used = 999; full.v = 32; full.a = -3.2f; full.c = -20; full.rh = 100; full.rtcSet = full.rtcBatt = true;
   full.seq = full.raw = full.bad = full.pulses = full.reopens = full.presses = 0xFFFFFFFF; full.upMs = 99LL * 365 * 86400000; full.time = full.env = full.pwr = full.rtc = full.gps = full.pps = "over_range";
   for (char *g : {full.gpsAge, full.ppsAge, full.timeAge, full.envAge, full.pwrAge, full.rtcAge}) strcpy(g, "3122064000000");
   is("CRC-32 of 123456789, the published value", crc32("123456789", 9) == 0xCBF43926 ? "yes" : "no", "yes");

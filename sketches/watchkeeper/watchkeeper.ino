@@ -1,4 +1,4 @@
-// Watchkeeper v0.5 (Genesis One). Switches no power. It writes to one chip, the RTC,
+// Watchkeeper v0.6 (Genesis One). Switches no power. It writes to one chip, the RTC,
 // and only when told to over USB: "SETRTC 2026-12-24T03:05:00" (UTC; see set_rtc.py).
 // One JSON line per second over USB, and the same values on the screen.
 // Every reading is "ok", "stale" (last good value is old) or "missing" (null: no
@@ -13,7 +13,7 @@
 #include <esp_timer.h>
 #include "line.h"
 
-#define VERSION "0.5"
+#define VERSION "0.6"
 
 // as fitted 2026-12-23; encoder 12-27
 static const int KNOB_SW = 1, KNOB_A = 14, KNOB_B = 41;    // port 1 (order from upstream's Mini variant)
@@ -94,6 +94,9 @@ static void pwrRead() {
   uint16_t bv = ((uint16_t)b[0] << 8) | b[1];
   if (pwr.read(bv, (int16_t)(((uint16_t)s[0] << 8) | s[1]), SHUNT_OHM)) tPwr.hit(now64());
 }
+// The pin sees half the battery line. Mean of 16: one reading is noisy.
+static float cellRead() { uint32_t mv = 0; for (int i = 0; i < 16; i++) mv += analogReadMilliVolts(VBAT_SENSE); return mv / 8000.0f; }
+static Away away;
 static Track tRtc; static bool rtcSet = false, rtcBatt = false, rtcLow = false; static char rtcTime[20] = "";
 static int bcd(uint8_t v) { return (v >> 4) * 10 + (v & 15); }
 static void rtcRead() {
@@ -242,6 +245,8 @@ void loop() {
   w.fix = fix; w.bad = badSum; w.pulses = ppsN; w.raw = rawN; w.reopens = reopens;
   w.seen = countKnown(sg, tGsv.st(T, 7000, 30000)) ? sats.seen() : -1;
   w.used = countKnown(sg, tGga.st(T, 2500, 30000)) && used.length() ? (int)used.toInt() : -1;
+  w.cell = cellRead(); w.cellSt = cellState(w.cell); w.host = Serial.isPlugged();   // a computer; a plain charger does not count
+  away.tick(w.host, T, w.cell); w.awayN = away.n; w.awayS = (long)(away.ms / 1000); w.awayLow = away.low;
   w.c = degC; w.rh = rh; w.v = pwr.v; w.a = pwr.a; w.over = pwr.over; w.shunt = SHUNT_OHM;
   w.rtcSet = rtcSet; w.rtcBatt = rtcBatt; w.rtcLow = rtcLow; strcpy(w.rtcUtc, rtcTime);
   w.seq = ++seq; w.upMs = T; w.page = (int)page; w.turns = turns; w.presses = presses; w.version = VERSION; w.why = resetWhy(); w.whyBad = resetBad(w.why);

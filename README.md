@@ -52,7 +52,7 @@ Three of the parts, by Axiometa's own numbers: the
 module also needs its battery.
 
 **It stops when its USB power stops.** Today it is powered by the computer it watches, so if
-that computer loses power, Watchkeeper goes dark with it. A battery is the next step.
+that computer loses power, Watchkeeper goes dark with it. The Genesis One can take a battery; we have not tried ours yet.
 
 ## One line of output
 
@@ -86,6 +86,15 @@ Some readings have a state of their own:
 | power `no_supply` | the chip answers and sees under 3 V, and has seen no supply since the start: probably not wired |
 | power `low` | under 3 V, after a supply was seen or while current flows |
 | power `over_range` | at or past 3.2 A, the end of the chip's range: the amps are `null` |
+
+**New in v0.6, not on a board yet:** a `batt` block for a single LiPo cell on the board's own
+connector, for example
+`"batt":{"st":"ok","v":4.05,"host":true,"away_n":1,"away_s":300,"away_min_v":3.92}`.
+`v` is the voltage on the battery line: `none` under 2.5 V, `low` under 3.4 V, `high` over
+4.4 V. `host` says whether a computer is on the USB. With USB in and no cell fitted, the charger may hold that line up by itself, so `ok`
+is not proof of a battery. The proof is `away_s`: how many seconds the board last ran with no
+computer on its USB, and `away_min_v`, the lowest voltage in that time. A plain charger does
+not count as a computer. A restart forgets both. The output above is from v0.5.
 
 **Coming from v0.4:** `overflow` is gone and `shunt_ohm_assumed` is now `shunt_ohm`. A stopped
 clock was `ok` with no time; it is now `not_set`.
