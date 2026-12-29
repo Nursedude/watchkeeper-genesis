@@ -13,6 +13,7 @@ import unittest
 import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+import log_board  # noqa: E402
 import read_board  # noqa: E402
 import set_rtc  # noqa: E402
 
@@ -98,6 +99,36 @@ class Port(unittest.TestCase):
         self.assertIn("checksum", read_board.damage(spliced % crc))
         self.assertIn("no checksum", read_board.damage('{"v":"0.4","seq":1}'))
         self.assertIn("not JSON", read_board.damage(f'{body[:80]}'))
+
+    def test_no_single_cut_gets_a_false_line_accepted(self):
+        # Two lines back to back, and every way to lose one piece of them. The first checksum
+        # ends in 4 on purpose: cut right, it leaves {"v":"0.4"}, which looks like old firmware.
+        def sealed(body):
+            return f'{body},"crc":"{zlib.crc32(body.encode()):08x}"}}'
+
+        def body(n):
+            return ('{"v":"0.5","seq":%d,"reset":"usb reset","time":{"st":"ok","utc":"2026-12-29T12:25:50.00Z"},'
+                    '"power":{"v":5.020,"a":1.2},"rtc":{"time":"2026-12-29T12:25:52"}' % n)
+
+        n = next(i for i in range(1000) if sealed(body(i)).endswith('4"}'))
+        good = {sealed(body(n)), sealed(body(n + 1))}
+        text = f"{sealed(body(n))}\r\n{sealed(body(n + 1))}\r\n"
+        for line in good:
+            self.assertIn("board", log_board.entry(line))
+        accepted = set()
+        for a in range(len(text)):
+            for b in range(a + 1, len(text) + 1):
+                for line in (text[:a] + text[b:]).split("\n"):
+                    if line.strip() not in good and "board" in log_board.entry(line):
+                        accepted.add(line.strip())
+        self.assertEqual(accepted, set())
+
+    def test_a_line_without_a_checksum_is_kept_as_text(self):
+        for line in ('{"v":"0.4","seq":1}', '{"setrtc":"ok","wrote":true,"readback":true}', ""):
+            got = log_board.entry(line + "\r\n")
+            self.assertNotIn("board", got)
+            self.assertEqual(got["unparsed"], line)
+            self.assertTrue(got["why"])
 
     def test_a_board_not_on_the_list_is_refused(self):
         for tool in (read_board, set_rtc):

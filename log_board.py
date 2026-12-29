@@ -26,6 +26,15 @@ def ntp() -> str:
         return "unknown"
 
 
+def entry(line: str) -> dict:
+    """What the log keeps of one line: "board" if it arrived as sent, else its text and why not."""
+    text = line.strip()
+    why = damage(text)
+    if not why:
+        return {"board": json.loads(text)}
+    return {"unparsed": text[:4000], "why": why}
+
+
 def main() -> int:
     port, seconds, out = sys.argv[1:4]
     every = float(sys.argv[4]) if len(sys.argv) > 4 else 60.0
@@ -37,13 +46,7 @@ def main() -> int:
         for line in p.stdout:
             now, mono = dt.datetime.now(dt.timezone.utc), time.monotonic()
             rec = {"pi": now.isoformat(timespec="milliseconds"), "mono": round(mono, 3), "ntp": state}
-            why = damage(line.strip())
-            if not why or why.startswith("no checksum"):
-                rec["board"] = json.loads(line)
-            else:
-                rec["unparsed"] = line.strip()[:4000]
-            if why:
-                rec["why"] = why
+            rec.update(entry(line))
             f.write(json.dumps(rec, separators=(",", ":")) + "\n")
             if mono - checked > 60:
                 state, checked = ntp(), mono
