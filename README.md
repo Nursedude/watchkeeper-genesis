@@ -11,15 +11,28 @@ power supply and carry on looking healthy. Watchkeeper sits beside it and says s
 the first step toward a supervisor for [MeshForge](https://github.com/Nursedude/meshforge),
 an operations center for radio mesh networks, built by a ham radio operator in Hawaii.
 
-**Where it stands.** A working prototype on a bench. It ran 24 hours without losing one of
-86,400 readings. Then we pulled out each sensor module by hand, to see it say "missing" for
-real. That was v0.4 and earlier; v0.5 has had a short bench run. It has not been in the field, and it has no case yet.
+**Where it stands.** A working prototype on a bench: one board, one set of modules, one battery.
+It has not been in the field, and it has no case yet.
 
 | | |
 |---|---|
 | Want to build one? | [What is on the board](#what-is-on-the-board), then [Build and flash](#build-and-flash) |
 | Working with Genesis boards? | [What we learned on the bench](docs/LESSONS.md) |
 | Good with a 3D printer? | [Help us design the case](#help-us-design-the-case) |
+
+## What works, and what we have not tried
+
+| Part | Tried on the real board | Not tried yet |
+|---|---|---|
+| Data line | 24 hours, 86,400 of 86,400 readings (v0.1); 6 hours, 21,600 of 21,600, none damaged (v0.5) | v0.6 for 6 hours: running now; a week without a break |
+| GPS, clock, climate, power chip | read ok; each one pulled out by hand until it said missing (v0.1 to v0.3) | pulling them out again on v0.5 or v0.6 |
+| Power monitor | the chip answers, and says `no_supply` with nothing connected | **a real supply**, so `low`, `over_range` and the volts and amps themselves |
+| Clock module | kept the time with the power off, and matched the GPS to the second (v0.4) | `not_set` since v0.5 |
+| Screen and knob | one click turns one page (v0.6) | a second board |
+| Battery | 6 minutes with the USB out, no restart; says `none` with no battery (v0.6) | running it down to empty, `low`, a full charge, a second battery |
+
+The rules behind every state, and every screen page, are also tested on a computer with each change.
+What changed in each version is in the [version history](#version-history).
 
 ## The screens
 
@@ -190,6 +203,20 @@ sketches and "we tried that, it did not work" are all welcome: please open an is
 - How accurate the GPS pulse is.
 - Whether the power monitor's volts and amps are right: not compared with a meter.
 - Switching anything. It only watches.
+
+## Version history
+
+| Version | Made on | What changed |
+|---|---|---|
+| **0.6** | 2026-12-29 | The board's own battery: a `batt` block and a screen page. One knob click now turns one page; it took two. The main page shows the battery, and whether a computer is connected. The power page is now called EXT POWER. |
+| **0.5** | 2026-12-29 | Every line ends in a checksum, because a line could lose its middle and still look right. New states `not_set` and `over_range`. Every block has an age, and the line has a `schema` number. A sensor dead for 49 days could read ok for a moment; fixed. Lines from v0.4 are not accepted by the new tools. |
+| **0.4** | 2026-12-27 | First public version. The board says why it last restarted. |
+| 0.3 | 2026-12-27 | Never says the GPS pulse is ok without a GPS. Opens the GPS port again when the GPS goes quiet. |
+| 0.2 | 2026-12-27 | The knob and the coloured pages. Satellite counts are empty, not 0, when the GPS is missing. New state `no_supply`. |
+| 0.1 | 2026-12-23 | Five modules on one screen, and one line of data a second. |
+
+Versions 0.1 to 0.3 were never published. The number is on the board's last screen but one, and in
+`"v"` on every line.
 
 ## Licence
 
