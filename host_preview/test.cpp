@@ -68,6 +68,7 @@ int main() {
   View full; full.version = "0.5"; full.why = "power glitch"; full.seen = full.used = 999; full.v = 32; full.a = -3.2f; full.c = -20; full.rh = 100; full.rtcSet = full.rtcBatt = true;
   full.seq = full.raw = full.bad = full.pulses = full.reopens = full.presses = 0xFFFFFFFF; full.upMs = 99LL * 365 * 86400000; full.time = full.env = full.pwr = full.rtc = full.gps = full.pps = "over_range";
   for (char *g : {full.gpsAge, full.ppsAge, full.timeAge, full.envAge, full.pwrAge, full.rtcAge}) strcpy(g, "3122064000000");
+  is("CRC-32 of 123456789, the published value", crc32("123456789", 9) == 0xCBF43926 ? "yes" : "no", "yes");
   int len = line(o, sizeof o, full); eq("the longest line fits", len > 0, 1); eq("a buffer too small sends nothing", line(o, 100, full), -1);
   printf("%d mixes of states; longest line %d of %d\n", lines, len, (int)sizeof o);
   const char *const WARN[] = {"over_range", "low", "no_supply", "not_set", "no_fix", "stale"};

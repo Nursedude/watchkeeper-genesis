@@ -2,6 +2,7 @@
 """Log a bench board next to this Pi's clock.   log_board.py <by-id port> <seconds> <out file> [flush seconds]
 
 Each line: {"pi": <UTC when the line arrived>, "ntp": "yes|no|unknown", "board": {...}}.
+A line that arrived damaged is kept as text in "unparsed", with "why", never as "board".
 "mono" is the Pi's monotonic clock, so a stepped Pi clock shows up. Written once a
 minute to spare the SD card (or every [flush seconds]); SIGTERM writes what is held. read_board.py does the port checks and the reconnects.
 """
@@ -12,6 +13,8 @@ import signal
 import subprocess
 import sys
 import time
+
+from read_board import damage
 
 
 def ntp() -> str:
@@ -34,10 +37,13 @@ def main() -> int:
         for line in p.stdout:
             now, mono = dt.datetime.now(dt.timezone.utc), time.monotonic()
             rec = {"pi": now.isoformat(timespec="milliseconds"), "mono": round(mono, 3), "ntp": state}
-            try:
+            why = damage(line.strip())
+            if not why or why.startswith("no checksum"):
                 rec["board"] = json.loads(line)
-            except ValueError:
-                rec["unparsed"] = line.strip()[:200]
+            else:
+                rec["unparsed"] = line.strip()[:4000]
+            if why:
+                rec["why"] = why
             f.write(json.dumps(rec, separators=(",", ":")) + "\n")
             if mono - checked > 60:
                 state, checked = ntp(), mono

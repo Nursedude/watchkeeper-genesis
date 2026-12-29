@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import read_board  # noqa: E402
@@ -86,6 +87,17 @@ class Port(unittest.TestCase):
         rc, out = self.run_tool(set_rtc, self.port)
         self.assertEqual(rc, 2)
         self.assertIn("could not open", out)
+
+    def test_a_line_with_its_middle_missing_is_not_whole(self):
+        # v0.5 as first built sent this one: valid JSON, with two times run together.
+        spliced = ('{"v":"0.5","seq":70,"time":{"st":"ok","utc":"2026-12-29T12026-12-29T12:25:52"},'
+                   '"ui":{"page":0,"turns":0,"presses":0},"crc":"%s"}')
+        body = '{"v":"0.5","seq":70,"time":{"st":"ok","utc":"2026-12-29T12:25:50.00Z"},"rtc":{"time":"2026-12-29T12:25:52"},"ui":{"page":0,"turns":0,"presses":0}'
+        crc = f"{zlib.crc32(body.encode()):08x}"
+        self.assertEqual(read_board.damage(f'{body},"crc":"{crc}"}}'), "")
+        self.assertIn("checksum", read_board.damage(spliced % crc))
+        self.assertIn("no checksum", read_board.damage('{"v":"0.4","seq":1}'))
+        self.assertIn("not JSON", read_board.damage(f'{body[:80]}'))
 
     def test_a_board_not_on_the_list_is_refused(self):
         for tool in (read_board, set_rtc):

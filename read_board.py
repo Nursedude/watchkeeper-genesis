@@ -8,6 +8,7 @@ one of these tools at a time: two readers would each get about half the lines.
 Exit 0 = lines were read, 1 = refused, 2 = UNKNOWN (no line, or port trouble).
 """
 import fcntl
+import json
 import os
 import re
 import select
@@ -15,6 +16,7 @@ import sys
 import termios
 import time
 import tty
+import zlib
 
 BY_ID = "/dev/serial/by-id/"
 BOARDS = os.path.expanduser("~/.config/watchkeeper/boards")
@@ -22,6 +24,23 @@ BOARDS = os.path.expanduser("~/.config/watchkeeper/boards")
 
 class InUse(OSError):
     """Another program holds the port."""
+
+
+def damage(text: str) -> str:
+    """What is wrong with a data line; empty = it arrived as the board sent it.
+
+    Being valid JSON is not enough: a line that lost its middle can still parse, with the
+    start of one value run into the end of another. So the last field is a CRC-32 of all
+    the text before it.
+    """
+    body, mark, crc = text.rpartition(',"crc":"')
+    try:
+        json.loads(text)
+    except ValueError:
+        return "not JSON"
+    if not mark:
+        return "no checksum (firmware before v0.5?)"
+    return "" if crc == f'{zlib.crc32(body.encode()):08x}"}}' else "checksum does not match"
 
 
 def refusal(port: str) -> str:

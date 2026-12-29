@@ -183,8 +183,20 @@ static bool resetBad(const char *w) { return !strcmp(w, "brownout") || !strcmp(w
 static View view;
 static void show() { draw(canvas, page, view); lcd.drawRGBBitmap(0, 0, canvas.getBuffer(), 160, 80); }
 
+// One line, one write. The USB code keeps 256 bytes by default, and when the computer is slow
+// to ask for a moment it cuts what does not fit. So: room for three lines, and a line that
+// does not fit is skipped, which shows as a gap in "seq". With nobody listening only the
+// newest line is kept, so a reader is not handed old ones as new. One line can still arrive
+// cut: when a reader stops for many seconds, or starts in the middle of one.
+static const size_t USB_ROOM = 2048;
+static void sendLine(char *s, int n) {                     // s has room for two more
+  s[n++] = '\r'; s[n++] = '\n';
+  if (!Serial.isConnected()) Serial.flush();               // not connected: this empties the buffer
+  if (Serial.availableForWrite() >= n) Serial.write((const uint8_t *)s, n);
+}
+
 void setup() {
-  Serial.begin(115200);
+  Serial.setTxBufferSize(USB_ROOM); Serial.begin(115200);
   Wire.begin(SDA, SCL, 100000); Wire.setTimeOut(50);
   gpsOpen();
   pinMode(PPS, INPUT_PULLDOWN); attachInterrupt(PPS, onPps, RISING);
@@ -241,6 +253,6 @@ void loop() {
   if (!gone(sr) && rtcSet) { k = epoch(atoi(rtcTime), atoi(rtcTime + 5), atoi(rtcTime + 8), atoi(rtcTime + 11), atoi(rtcTime + 14), atoi(rtcTime + 17)); local(k, w.rtcClock, nullptr); }
   w.diffKnown = isOk(stm) && isOk(sr) && rtcSet; w.diff = k - g;   // can be off by 1 s: the two are read moments apart
   static char out[1024];
-  if (line(out, sizeof out, w) > 0) Serial.println(out);
+  int len = line(out, sizeof out - 2, w); if (len > 0) sendLine(out, len);
   show();
 }

@@ -57,19 +57,25 @@ that computer loses power, Watchkeeper goes dark with it. A battery is the next 
 ## One line of output
 
 ```json
-{"v":"0.5","schema":1,"seq":49,"up_ms":53229,"reset":"usb reset",
- "gps":{"st":"ok","age_ms":734,"fix":true,"seen":27,"used":17,"bad":0,"pps":52,"pps_st":"ok","pps_age_ms":766,"raw_bytes":55190,"reopens":0},
- "time":{"st":"ok","age_ms":734,"utc":"2026-12-29T12:02:43.00Z"},
- "env":{"st":"ok","age_ms":979,"c":19.2,"rh":69.3},
- "power":{"st":"no_supply","age_ms":1,"v":0.900,"a":-0.0001,"shunt_ohm":0.10},
- "rtc":{"st":"ok","age_ms":0,"set":true,"battery_on":true,"battery_low":false,"time":"2026-12-29T12:02:45"},
- "ui":{"page":0,"turns":0,"presses":0}}
+{"v":"0.5","schema":1,"seq":82,"up_ms":86232,"reset":"usb reset",
+ "gps":{"st":"ok","age_ms":530,"fix":true,"seen":22,"used":16,"bad":0,"pps":86,"pps_st":"ok","pps_age_ms":564,"raw_bytes":83226,"reopens":0},
+ "time":{"st":"ok","age_ms":530,"utc":"2026-12-29T12:29:17.00Z"},
+ "env":{"st":"ok","age_ms":1979,"c":19.8,"rh":69.0},
+ "power":{"st":"no_supply","age_ms":1,"v":0.900,"a":-0.0002,"shunt_ohm":0.10},
+ "rtc":{"st":"ok","age_ms":0,"set":true,"battery_on":true,"battery_low":false,"time":"2026-12-29T12:29:19"},
+ "ui":{"page":0,"turns":0,"presses":0},
+ "crc":"d8fb8377"}
 ```
 
 It is one line on the wire; it is broken up here to fit. A missing value is `null`, never 0.
 `age_ms` is how long ago that module last gave a good answer; `null` means never since the
 start. A satellite count is `null` once it is old, even while the GPS itself answers. `reset` is why the board last started. `schema` goes up when a field changes its name
 or meaning. Position is never parsed, shown or sent.
+
+**Check the `crc` before you believe a line.** It is the CRC-32 of all the text before `,"crc"`. If a
+reader stops for many seconds, a line can arrive with a piece missing and still be valid JSON.
+`damage()` in `read_board.py` does the check, and `log_board.py` uses it. `seq` shows how many were
+missed.
 
 Some readings have a state of their own:
 
