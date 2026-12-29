@@ -39,7 +39,7 @@ def damage(text: str) -> str:
     except ValueError:
         return "not JSON"
     if not mark:
-        return "no checksum (firmware before v0.5?)"
+        return "no checksum (cut off, or firmware before v0.5)"
     return "" if crc == f'{zlib.crc32(body.encode()):08x}"}}' else "checksum does not match"
 
 

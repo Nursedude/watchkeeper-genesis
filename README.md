@@ -72,10 +72,12 @@ It is one line on the wire; it is broken up here to fit. A missing value is `nul
 start. A satellite count is `null` once it is old, even while the GPS itself answers. `reset` is why the board last started. `schema` goes up when a field changes its name
 or meaning. Position is never parsed, shown or sent.
 
-**Check the `crc` before you believe a line.** It is the CRC-32 of all the text before `,"crc"`. If a
-reader stops for many seconds, a line can arrive with a piece missing and still be valid JSON.
-`damage()` in `read_board.py` does the check, and `log_board.py` uses it. `seq` shows how many were
-missed.
+**Check the `crc` before you believe a line.** It is the CRC-32 of all the text before `,"crc"`.
+When a reader stops for many seconds, or the USB link looks gone for a moment, a line can arrive
+with a piece missing and still be valid JSON. **A line with no `crc` is damaged too,** since the
+cut can take it along. `damage()` in `read_board.py` does the check, and `log_board.py` keeps
+such a line as text, never as a reading. `seq` shows how many were missed. These tools therefore
+do not accept lines from v0.4, which had no `crc`.
 
 Some readings have a state of their own:
 
