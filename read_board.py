@@ -3,9 +3,11 @@
 
     python3 read_board.py /dev/serial/by-id/<name> [seconds]
 
-Only a by-id port whose serial is on ~/.config/watchkeeper/boards is opened.
+Only a by-id port whose serial is on ~/.config/watchkeeper/boards is opened, and only by
+one of these tools at a time: two readers would each get about half the lines.
 Exit 0 = lines were read, 1 = refused, 2 = UNKNOWN (no line, or port trouble).
 """
+import fcntl
 import os
 import re
 import select
@@ -18,36 +20,68 @@ BY_ID = "/dev/serial/by-id/"
 BOARDS = os.path.expanduser("~/.config/watchkeeper/boards")
 
 
+class InUse(OSError):
+    """Another program holds the port."""
+
+
+def refusal(port: str) -> str:
+    """Why this port must not be opened; empty = it may be."""
+    if not os.path.exists(BOARDS):
+        return f"list your board's USB serial number in {BOARDS} first (see README)"
+    with open(BOARDS) as f:
+        listed = {s.split("#", 1)[0].strip().upper() for s in f} - {""}
+    m = re.fullmatch(r".*_([^_/]+)-if\d+(?:-port\d+)?", port)
+    if not port.startswith(BY_ID) or not m or m.group(1).upper() not in listed:
+        return f"{port} is not a by-id port on the list in {BOARDS}"
+    return ""
+
+
+def open_port(port: str) -> int:
+    """Open the port, raw and locked. The lock goes when the port is closed."""
+    fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise InUse(f"{port} is in use by another program") from None
+        tty.setraw(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print(__doc__)
         return 1
     port = sys.argv[1]
     seconds = float(sys.argv[2]) if len(sys.argv) > 2 else 8.0
-    if not os.path.exists(BOARDS):
-        print(f"REFUSED: list your board's USB serial number in {BOARDS} first (see README)", file=sys.stderr)
-        return 1
-    with open(BOARDS) as f:
-        listed = {s.split("#", 1)[0].strip().upper() for s in f} - {""}
-    m = re.fullmatch(r".*_([^_/]+)-if\d+(?:-port\d+)?", port)
-    if not port.startswith(BY_ID) or not m or m.group(1).upper() not in listed:
-        print(f"REFUSED: {port} is not a by-id port on the bench list", file=sys.stderr)
+    why = refusal(port)
+    if why:
+        print(f"REFUSED: {why}", file=sys.stderr)
         return 1
 
     end = time.monotonic() + seconds
     buf, lines, trouble = b"", 0, ""
-    fd = None
+    fd, opened = None, False
     while time.monotonic() < end:
         try:
             if fd is None:
-                fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
-                tty.setraw(fd)
+                fd, opened = open_port(port), True
             if not select.select([fd], [], [], 0.25)[0]:
                 continue
             chunk = os.read(fd, 4096)
             if not chunk:
                 raise OSError("port closed (board reset?)")
             buf += chunk
+        except InUse as e:
+            if opened:  # it was ours; another program took it while the board reset
+                trouble = str(e)
+                time.sleep(0.2)
+                continue
+            print(f"REFUSED: {e}", file=sys.stderr)
+            return 1
         except (OSError, termios.error) as e:  # a resetting board drops off USB
             trouble = str(e)
             if fd is not None:

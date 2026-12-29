@@ -4,26 +4,33 @@
 // Yellow = old or not confirmed. Red = missing. No page colour is near yellow or red.
 #pragma once
 #include <Adafruit_GFX.h>
+#include "readings.h"
+
+// The time zone of the screen's clock. The data line and the clock module stay in UTC.
+#define ZONE "HST"                               // at most 4 letters, to fit the home page
+static const long ZONE_S = -10 * 3600L;          // seconds from UTC; no summer time
+static_assert(sizeof ZONE <= 5, "ZONE has to fit the screen");
 
 enum Page { HOME, TIME, SATS, CLIMATE, POWER, CLOCK, BOARD, PAGES };
-static const char *const PAGE_NAME[PAGES] = {"HOME", "TIME (HST)", "GPS", "CLIMATE", "POWER", "RTC CLOCK", "BOARD"};
+static const char *const PAGE_NAME[PAGES] = {"HOME", "TIME (" ZONE ")", "GPS", "CLIMATE", "POWER", "RTC CLOCK", "BOARD"};
 static const uint16_t WHITE = 0xFFFF, BLACK = 0, GREY = 0x8410, DIM = 0x4208, GREEN = 0x07E0, YELLOW = 0xFFE0, RED = 0xF800;
 static const uint16_t PAGE_COL[PAGES] = {WHITE, WHITE, 0x5D9F, 0x07FF, 0xFB9F, 0xB4BF, 0xBDF7};
 
 struct View {
   const char *time = "missing", *gps = "missing", *env = "missing", *pwr = "missing", *rtc = "missing", *pps = "missing";
-  char clock[9] = "", date[16] = "";               // HST, from the GPS
+  char clock[9] = "", date[16] = "";               // local time, from the GPS
   bool fix = false; int seen = -1, used = -1;      // -1 = not known
   uint32_t bad = 0, pulses = 0;
-  float c = 0, rh = 0, v = 0, a = 0; bool overflow = false;
+  float c = 0, rh = 0, v = 0, a = 0; bool over = false;     // over: past the power chip's range, amps not known
   bool rtcSet = false, rtcBatt = false, rtcLow = false; char rtcClock[9] = "";
   bool diffKnown = false; long diff = 0;           // RTC minus GPS, whole seconds
-  uint32_t upS = 0; long turns = 0; uint32_t presses = 0; const char *version = "";
+  char utc[28] = "", rtcUtc[20] = "";              // for the data line, always UTC
+  char gpsAge[24] = "null", ppsAge[24] = "null", timeAge[24] = "null", envAge[24] = "null", pwrAge[24] = "null", rtcAge[24] = "null";
+  uint32_t seq = 0, raw = 0, reopens = 0; float shunt = 0; int page = 0;
+  int64_t upMs = 0; long turns = 0; uint32_t presses = 0; const char *version = "";
   const char *why = "unknown"; bool whyBad = false; // what caused the last restart
 };
 
-static bool isOk(const char *s) { return s[0] == 'o'; }
-static bool isGone(const char *s) { return s[0] == 'm'; }
 static uint16_t stateCol(const char *s) { return isOk(s) ? GREEN : isGone(s) ? RED : YELLOW; }
 static uint16_t valueCol(const char *s, Page p) { return isOk(s) ? PAGE_COL[p] : stateCol(s); }
 
@@ -43,15 +50,15 @@ static void draw(GFXcanvas16 &g, Page p, const View &w) {
   num(u, sizeof u, w.used); num(n, sizeof n, w.seen);
 
   if (p == HOME) {
-    homeRow(g, 0, w.time, TIME, isGone(w.time) ? "--:--:-- HST" : (snprintf(t, sizeof t, "%s HST", w.clock), t));
+    homeRow(g, 0, w.time, TIME, isGone(w.time) ? "--:--:-- " ZONE : (snprintf(t, sizeof t, "%s " ZONE, w.clock), t));
     if (isGone(w.env)) snprintf(t, sizeof t, "TEMP missing"); else snprintf(t, sizeof t, "%.1fC %.0f%%", w.c, w.rh);
     homeRow(g, 1, w.env, CLIMATE, t);
-    if (isGone(w.pwr)) snprintf(t, sizeof t, "PWR missing"); else if (w.pwr[0] == 'n') snprintf(t, sizeof t, "PWR no supply"); else if (fabsf(w.a) < 1) snprintf(t, sizeof t, "%.2fV %.0fmA", w.v, w.a * 1000); else snprintf(t, sizeof t, "%.2fV %.1fA", w.v, w.a);
+    if (isGone(w.pwr)) snprintf(t, sizeof t, "PWR missing"); else if (!strcmp(w.pwr, "no_supply")) snprintf(t, sizeof t, "PWR no supply"); else if (!strcmp(w.pwr, "low")) snprintf(t, sizeof t, "PWR LOW %.2fV", w.v); else if (w.over) snprintf(t, sizeof t, "%.2fV OVER", w.v); else if (fabsf(w.a) < 1) snprintf(t, sizeof t, "%.2fV %.0fmA", w.v, w.a * 1000); else snprintf(t, sizeof t, "%.2fV %.1fA", w.v, w.a);
     homeRow(g, 2, w.pwr, POWER, t);
     if (isGone(w.gps)) snprintf(t, sizeof t, "GPS missing"); else if (w.fix) snprintf(t, sizeof t, "GPS fix %s/%s", u, n); else snprintf(t, sizeof t, "GPS sees %s", n);
     homeRow(g, 3, isOk(w.gps) && !w.fix ? "no_fix" : w.gps, SATS, t);
     if (isGone(w.rtc)) snprintf(t, sizeof t, "RTC missing"); else if (!w.rtcSet) snprintf(t, sizeof t, "RTC not set"); else snprintf(t, sizeof t, "RTC %s", w.rtcClock);
-    homeRow(g, 4, isOk(w.rtc) && !w.rtcSet ? "not_set" : w.rtc, CLOCK, t);
+    homeRow(g, 4, w.rtc, CLOCK, t);
     return;
   }
 
@@ -61,12 +68,12 @@ static void draw(GFXcanvas16 &g, Page p, const View &w) {
 
   const char *st = p == TIME ? w.time : p == SATS ? w.gps : p == CLIMATE ? w.env : p == POWER ? w.pwr : p == CLOCK ? w.rtc : "ok";
   uint16_t col = valueCol(st, p);
-  if (isGone(st)) { put(g, 20, 32, 3, RED, "MISSING"); put(g, 6, 66, 1, GREY, "no answer from the module"); return; }
+  if (isGone(st)) { put(g, 20, 32, 3, RED, "MISSING"); put(g, 6, 66, 1, GREY, p == TIME && !isGone(w.gps) ? "GPS answers, no time yet" : "no answer from the module"); return; }
 
   switch (p) {
     case TIME:
       put(g, 8, 18, 3, col, w.clock); put(g, 20, 46, 2, col, w.date);
-      put(g, 6, 68, 1, stateCol(st), isOk(st) ? "GPS time, confirmed" : st[0] == 's' ? "OLD: GPS went quiet" : "NOT confirmed: no fix"); break;
+      put(g, 6, 68, 1, stateCol(st), isOk(st) ? "GPS time, confirmed" : !strcmp(st, "stale") ? "OLD: GPS went quiet" : "NOT confirmed: no fix"); break;
     case SATS:
       put(g, 6, 16, 2, !isOk(st) || !w.fix ? YELLOW : GREEN, !isOk(st) ? "OLD DATA" : w.fix ? "FIX" : "NO FIX");
       snprintf(t, sizeof t, "using %s", u); put(g, 6, 32, 2, col, t);
@@ -78,8 +85,8 @@ static void draw(GFXcanvas16 &g, Page p, const View &w) {
       put(g, 6, 68, 1, stateCol(st), isOk(st) ? "sensor ok" : "OLD reading"); break;
     case POWER:
       snprintf(t, sizeof t, "%.2f V", w.v); put(g, 8, 18, 3, col, t);
-      if (st[0] == 'n') put(g, 8, 46, 2, YELLOW, "no supply"); else { snprintf(t, sizeof t, "%.0f mA", w.a * 1000); put(g, 8, 46, 2, col, t); }
-      put(g, 6, 68, 1, w.overflow ? RED : isOk(st) ? GREY : YELLOW, w.overflow ? "OVER RANGE" : st[0] == 's' ? "OLD reading" : st[0] == 'n' ? "chip answers, not wired?" : "mA assumes 0.1 ohm"); break;
+      if (!strcmp(st, "no_supply")) put(g, 8, 46, 2, YELLOW, "no supply"); else if (w.over) put(g, 8, 46, 2, YELLOW, "over 3.2 A"); else { snprintf(t, sizeof t, "%.0f mA", w.a * 1000); put(g, 8, 46, 2, col, t); }
+      put(g, 6, 68, 1, isOk(st) ? GREY : YELLOW, isOk(st) ? "shunt 0.1 ohm" : !strcmp(st, "stale") ? "OLD reading" : !strcmp(st, "low") ? "failing, or unplugged" : !strcmp(st, "no_supply") ? "chip answers, not wired?" : "too much for the sensor"); break;
     case CLOCK:
       if (!w.rtcSet) { put(g, 8, 18, 3, YELLOW, "NOT SET"); put(g, 6, 68, 1, YELLOW, "the clock stopped"); break; }
       put(g, 8, 18, 3, col, w.rtcClock);
@@ -88,7 +95,7 @@ static void draw(GFXcanvas16 &g, Page p, const View &w) {
       put(g, 6, 68, 1, !isOk(st) || !w.rtcBatt || w.rtcLow ? YELLOW : GREEN, !isOk(st) ? "OLD reading" : !w.rtcBatt ? "battery backup OFF" : w.rtcLow ? "battery LOW" : "battery ok"); break;
     default:
       { char l[40]; snprintf(l, sizeof l, "v%s  knob %ld  press %lu", w.version, w.turns, (unsigned long)w.presses); put(g, 6, 17, 1, GREY, l); }
-      snprintf(t, sizeof t, "up %lud %02lu:%02lu", (unsigned long)(w.upS / 86400), (unsigned long)(w.upS / 3600 % 24), (unsigned long)(w.upS / 60 % 60)); put(g, 6, 28, 2, col, t);
+      snprintf(t, sizeof t, "up %ldd %02ld:%02ld", (long)(w.upMs / 86400000), (long)(w.upMs / 3600000 % 24), (long)(w.upMs / 60000 % 60)); put(g, 6, 28, 2, col, t);
       put(g, 6, 48, 1, GREY, "last restart:");
       put(g, 6, 60, 2, w.whyBad || w.why[0] == 'u' && w.why[1] == 'n' ? YELLOW : col, w.why);
   }

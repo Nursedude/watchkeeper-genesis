@@ -11,18 +11,22 @@ struct Check : GFXcanvas16 {
 };
 int main() {
   View ok; ok.time = ok.gps = ok.env = ok.pwr = ok.rtc = ok.pps = "ok"; strcpy(ok.clock, "00:12:34"); strcpy(ok.date, "2026-12-27"); strcpy(ok.rtcClock, "00:12:37");
-  ok.fix = true; ok.seen = 23; ok.used = 14; ok.c = 17.9; ok.rh = 67; ok.v = 5.02; ok.a = 1.234; ok.rtcSet = ok.rtcBatt = true; ok.diffKnown = true; ok.diff = 3; ok.upS = 283000; ok.turns = -128; ok.presses = 17; ok.version = "0.4"; ok.why = "power on";
-  View warn = ok; warn.time = "no_fix"; warn.fix = false; warn.used = 0; warn.pwr = "no_supply"; warn.v = 0.9; warn.a = 0; warn.pps = "missing"; warn.rtcSet = false; warn.env = "stale"; warn.c = -12.5; warn.rh = 100; warn.diffKnown = false; warn.why = "brownout"; warn.whyBad = true;
-  View old = ok; old.time = old.gps = old.env = old.pwr = old.rtc = old.pps = "stale"; old.diffKnown = false; old.a = -3.2; old.v = 26; old.overflow = true; old.used = -1; old.why = "power glitch"; old.whyBad = true;
-  View none; none.version = "0.4";
-  std::vector<View> col = {ok, warn, old, none}; const char *name[] = {"ok", "warn", "stale", "missing"};
+  ok.fix = true; ok.seen = 23; ok.used = 14; ok.c = 17.9; ok.rh = 67; ok.v = 5.02; ok.a = 1.234; ok.rtcSet = ok.rtcBatt = true; ok.diffKnown = true; ok.diff = 3; ok.upMs = 283000000; ok.turns = -128; ok.presses = 17; ok.version = "0.5"; ok.why = "power on";
+  View warn = ok; warn.time = "no_fix"; warn.fix = false; warn.used = 0; warn.pwr = "no_supply"; warn.v = 0.9; warn.a = 0; warn.pps = "missing"; warn.rtc = "not_set"; warn.rtcSet = false; warn.env = "stale"; warn.c = -12.5; warn.rh = 100; warn.diffKnown = false; warn.why = "brownout"; warn.whyBad = true;
+  View old = ok; old.time = old.gps = old.env = old.pwr = old.rtc = old.pps = "stale"; old.diffKnown = false; old.a = -3.2; old.v = 26;  old.used = -1; old.why = "power glitch"; old.whyBad = true;
+  View none; none.version = "0.5";
+  View low = ok; low.pwr = "low"; low.v = 2.41; low.a = 0.5; low.rtcLow = true;
+  View over = ok; over.pwr = "over_range"; over.v = 26; over.over = true;
+  View oldOver = old; oldOver.over = true;
+  // the first four go in the picture; the rest are only checked for size
+  std::vector<View> col = {ok, warn, old, none, low, over, oldOver}; const char *name[] = {"ok", "warn", "stale", "missing", "low", "over", "stale + over"};
   const int Z = 2, W = 4 * 168, H = PAGES * 88; std::vector<uint16_t> img(W * H, 0x2104); int bad = 0;
-  for (int c = 0; c < 4; c++) for (int p = 0; p < PAGES; p++) {
+  for (int c = 0; c < (int)col.size(); c++) for (int p = 0; p < PAGES; p++) {
     Check g; draw(g, (Page)p, col[c]);
     if (g.over) { bad++; fprintf(stderr, "OFF THE EDGE: %s / %s\n", PAGE_NAME[p], name[c]); }
-    for (int y = 0; y < 80; y++) for (int x = 0; x < 160; x++) img[(p * 88 + 4 + y) * W + c * 168 + 4 + x] = g.getBuffer()[y * 160 + x];
+    if (c < 4) for (int y = 0; y < 80; y++) for (int x = 0; x < 160; x++) img[(p * 88 + 4 + y) * W + c * 168 + 4 + x] = g.getBuffer()[y * 160 + x];
   }
   printf("P6\n%d %d\n255\n", W * Z, H * Z);
   for (int y = 0; y < H * Z; y++) for (int x = 0; x < W * Z; x++) { uint16_t v = img[y / Z * W + x / Z]; putchar((v >> 11) * 255 / 31); putchar((v >> 5 & 63) * 255 / 63); putchar((v & 31) * 255 / 31); }
-  fprintf(stderr, "%d of %d pages run off the edge\n", bad, PAGES * 4); return bad != 0;
+  fprintf(stderr, "%d of %d pages run off the edge\n", bad, PAGES * (int)col.size()); return bad != 0;
 }

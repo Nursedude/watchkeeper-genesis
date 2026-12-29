@@ -17,7 +17,7 @@ exactly that. We have not looked at schematics for any of this.
 
 ## Clock (PCF8523)
 
-- Ours runs **1.0 to 1.3 seconds a day fast** (about 11 to 15 ppm), measured over 3 days.
+- Ours runs **1.0 to 1.3 seconds a day fast** (about 11 to 15 ppm), measured over 3 days. A second, 2-day run agrees.
 - **Battery backup is off by default.** Firmware must turn it on. After that it kept time through each time we cut the USB power.
 - Eight seconds after one live re-fit it reported that it had stopped. Seen once, cause unknown.
 
@@ -38,3 +38,10 @@ exactly that. We have not looked at schematics for any of this.
 ## USB
 
 - Through one USB hub (VIA VL813), the computer noticed 5 of 6 replugs late, by up to 4 minutes. Straight into the computer, 3 of 3 were on time. That points at our hub, not the board.
+
+## Firmware traps we fell into
+
+- **`millis()` starts again after 49.7 days.** Our v0.4 judged a sensor's age with it, so one that had been dead that long would have read "ok" for 2.5 seconds, with its old value. Found by a test, not on the bench. v0.5 counts in 64 bits (`esp_timer_get_time()`).
+- **The INA219's overflow flag does not mean "too many amps"** unless you set its calibration register. It covers the chip's own current and power sums. Read the shunt voltage yourself, and treat plus or minus 32000 as past the end.
+- **A failing supply looks like an unplugged one** if all you check is "under 3 V". Remember whether you have seen a supply.
+- **Two programs can open the same serial port on Linux,** and each gets about half the lines. A lock (`flock`) stops that between programs that check it.

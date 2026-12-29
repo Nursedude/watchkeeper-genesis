@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Set the bench board's RTC from this Pi's clock (UTC).
+"""Set the bench board's RTC from this computer's clock (UTC).
 
     python3 set_rtc.py /dev/serial/by-id/<name>
 
-Refuses unless the port is on the bench list and the Pi says NTP is synchronized.
+Refuses unless the port is on the board list and free, and this computer says NTP is synchronized.
 Exit 0 = the board read the time back correctly, 1 = refused, 2 = failed / no answer.
 """
 import datetime as dt
@@ -13,28 +13,29 @@ import select
 import subprocess
 import sys
 import time
-import tty
+
+from read_board import InUse, open_port, refusal
 
 
 def main() -> int:
     port = sys.argv[1] if len(sys.argv) > 1 else ""
-    boards = os.path.expanduser("~/.config/watchkeeper/boards")
-    if not os.path.exists(boards):
-        print(f"REFUSED: list your board's USB serial number in {boards} first (see README)")
-        return 1
-    with open(boards) as f:
-        listed = {s.split("#", 1)[0].strip().upper() for s in f} - {""}
-    m = re.fullmatch(r"/dev/serial/by-id/.*_([^_/]+)-if\d+", port)
-    if not m or m.group(1).upper() not in listed:
-        print("REFUSED: not a by-id port on the bench list")
+    why = refusal(port)
+    if why:
+        print(f"REFUSED: {why}")
         return 1
     ntp = subprocess.run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
                          capture_output=True, text=True, timeout=10).stdout.strip()
     if ntp != "yes":
-        print(f"REFUSED: the Pi's clock is not NTP synchronized ({ntp or 'unknown'})")
+        print(f"REFUSED: this computer's clock is not NTP synchronized ({ntp or 'unknown'})")
         return 1
-    fd = os.open(port, os.O_RDWR | os.O_NOCTTY)
-    tty.setraw(fd)
+    try:
+        fd = open_port(port)
+    except InUse as e:
+        print(f"REFUSED: {e}")
+        return 1
+    except OSError as e:
+        print(f"FAILED: could not open the port: {e}")
+        return 2
     # Send at T + 0.492 s: the chip's first tick is ~0.508 s after release, so T+1 lands on time.
     t = int(time.time()) + 2
     while time.time() < t + 0.492:

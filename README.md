@@ -13,7 +13,7 @@ an operations center for radio mesh networks, built by a ham radio operator in H
 
 **Where it stands.** A working prototype on a bench. It ran 24 hours without losing one of
 86,400 readings. Then we pulled out each sensor module by hand, to see it say "missing" for
-real. It has not been in the field, and it has no case yet.
+real. That was v0.4 and earlier; v0.5 has had a short bench run. It has not been in the field, and it has no case yet.
 
 | | |
 |---|---|
@@ -36,7 +36,7 @@ firmware's own code, with sample values.*
 | 1 | rotary encoder: turn = next page, press = home | button GPIO 1, A 14, B 41 |
 | 2 | empty | |
 | 3 | temperature and humidity, DHT11 format | single wire, GPIO 16 |
-| 4 | power monitor, INA219 | I2C 0x40 (amps assume a 0.1 ohm shunt) |
+| 4 | power monitor, INA219 | I2C 0x40 (0.1 ohm, 1 % shunt, says the maker) |
 | 5 | 0.96" screen, ST7735S 160x80 | SPI: CS 5, RST 18, DC 21 |
 | 6 | GPS, ATGM336H | serial, 115200 baud, GPIO 40; pulse on GPIO 6 |
 | 7 | clock, PCF8523 with battery | I2C 0x68, stored as UTC |
@@ -45,45 +45,84 @@ firmware's own code, with sample values.*
 **Unplug the USB before fitting or pulling a module,** and check which way round it goes.
 [What we learned](docs/LESSONS.md) says why.
 
+Three of the parts, by Axiometa's own numbers: the
+[Genesis One](https://www.axiometa.io/products/axiometa-genesis-gen-1) is AXMT-MTX0010, the
+[temperature and humidity module](https://www.axiometa.io/products/dht11) AX22-0011, and the
+[power monitor](https://www.axiometa.io/products/power-monitor-ina219) AX22-0048. The clock
+module also needs its battery.
+
+**It stops when its USB power stops.** Today it is powered by the computer it watches, so if
+that computer loses power, Watchkeeper goes dark with it. A battery is the next step.
+
 ## One line of output
 
 ```json
-{"v":"0.4","seq":10,"up_ms":14231,"reset":"usb reset",
- "gps":{"st":"ok","fix":true,"seen":20,"used":12,"bad":0,"pps":13,"pps_st":"ok","raw_bytes":13132,"reopens":0},
- "time":{"st":"ok","utc":"2026-12-27T10:47:53.00Z"},
- "env":{"st":"ok","c":20.2,"rh":63.1},
- "power":{"st":"no_supply","v":0.896,"a":-0.0002,"overflow":false,"shunt_ohm_assumed":0.1},
- "rtc":{"st":"ok","set":true,"battery_on":true,"battery_low":false,"time":"2026-12-27T10:47:53"},
+{"v":"0.5","schema":1,"seq":49,"up_ms":53229,"reset":"usb reset",
+ "gps":{"st":"ok","age_ms":734,"fix":true,"seen":27,"used":17,"bad":0,"pps":52,"pps_st":"ok","pps_age_ms":766,"raw_bytes":55190,"reopens":0},
+ "time":{"st":"ok","age_ms":734,"utc":"2026-12-29T12:02:43.00Z"},
+ "env":{"st":"ok","age_ms":979,"c":19.2,"rh":69.3},
+ "power":{"st":"no_supply","age_ms":1,"v":0.900,"a":-0.0001,"shunt_ohm":0.10},
+ "rtc":{"st":"ok","age_ms":0,"set":true,"battery_on":true,"battery_low":false,"time":"2026-12-29T12:02:45"},
  "ui":{"page":0,"turns":0,"presses":0}}
 ```
 
 It is one line on the wire; it is broken up here to fit. A missing value is `null`, never 0.
-Two states are special: time can be `no_fix`, and power can be `no_supply` (the chip
-answers, but nothing is wired to it). `reset` is why the board last started. Position is
-never parsed, shown or sent.
+`age_ms` is how long ago that module last gave a good answer; `null` means never since the
+start. A satellite count is `null` once it is old, even while the GPS itself answers. `reset` is why the board last started. `schema` goes up when a field changes its name
+or meaning. Position is never parsed, shown or sent.
+
+Some readings have a state of their own:
+
+| State | Meaning |
+|---|---|
+| time `no_fix` | the GPS says a time, but has not confirmed it |
+| rtc `not_set` | the clock module answers, but it stopped at some point: set it |
+| power `no_supply` | the chip answers and sees under 3 V, and has seen no supply since the start: probably not wired |
+| power `low` | under 3 V, after a supply was seen or while current flows |
+| power `over_range` | at or past 3.2 A, the end of the chip's range: the amps are `null` |
+
+**Coming from v0.4:** `overflow` is gone and `shunt_ohm_assumed` is now `shunt_ohm`. A stopped
+clock was `ok` with no time; it is now `not_set`.
 
 ## Build and flash
 
 Built with arduino-cli 1.6.0, the esp32 core 3.3.13, Adafruit GFX 2.0.1 and Adafruit
-ST7735 and ST7789 Library 1.11.0.
+ST7735 and ST7789 Library 1.11.0. To install the last three:
+
+```bash
+arduino-cli config init
+arduino-cli config add board_manager.additional_urls https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+arduino-cli core update-index
+arduino-cli core install esp32:esp32@3.3.13
+arduino-cli lib install "Adafruit GFX Library@2.0.1" "Adafruit ST7735 and ST7789 Library@1.11.0"
+```
+
+Then:
 
 ```bash
 arduino-cli compile -b esp32:esp32:axiometa_genesis_one sketches/watchkeeper
 arduino-cli upload  -b esp32:esp32:axiometa_genesis_one -p /dev/serial/by-id/<your board> sketches/watchkeeper
 ```
 
-The screen clock is fixed to Hawaii time (UTC-10): see `hst()` in the sketch and the `HST`
-labels in `ui.h`.
+**Set the clock once** after the first flash, or its page says NOT SET. List your board first,
+as shown in the next section:
+
+```bash
+python3 set_rtc.py /dev/serial/by-id/<your board>
+```
+
+**Your time zone:** the screen shows Hawaii time (UTC-10). Change `ZONE` and `ZONE_S` at the
+top of `sketches/watchkeeper/ui.h`. There is no summer time. The data line is always UTC.
 
 ## The other files
 
 - `sketches/`: `bus_lines` (is something holding the I2C bus?), `i2c_scan`, `gps_listen`, `port3_probe`.
 - `read_board.py` reads for a few seconds. `log_board.py` logs next to the computer's clock.
 - `set_rtc.py` sets the clock module from a Linux computer that is synced to network time. The firmware never sets it by itself.
-- `host_preview/` draws every screen page on a computer, and fails if text runs off the edge.
+- `check.sh` runs every check that needs no board: the rules that decide a state, every screen page, and the Python tools.
 
 The Python tools are for Linux. They open only a board whose USB serial number you have
-listed, so they never touch the wrong one:
+listed, so they never touch the wrong one, and only one of them can hold the board at a time:
 
 ```bash
 ls /dev/serial/by-id/                              # ..._debug_unit_AA:BB:CC:DD:EE:FF-if00
@@ -92,11 +131,10 @@ echo "AA:BB:CC:DD:EE:FF" >> ~/.config/watchkeeper/boards
 python3 read_board.py /dev/serial/by-id/<your board> 10
 ```
 
-To draw the screens (`$GFX` is the folder that holds `Adafruit_GFX.cpp`):
+To run the checks, and draw the screens into `build/host/pages.ppm`:
 
 ```bash
-g++ -std=c++17 -w -DARDUINO=10800 -Ihost_preview/shim -I$GFX host_preview/preview.cpp $GFX/Adafruit_GFX.cpp -o preview
-./preview > pages.ppm
+GFX=~/Arduino/libraries/Adafruit_GFX_Library/src ./check.sh
 ```
 
 ## Help us design the case

@@ -1,18 +1,19 @@
-// Watchkeeper v0.4 (Genesis One). Switches no power. It writes to one chip, the RTC,
+// Watchkeeper v0.5 (Genesis One). Switches no power. It writes to one chip, the RTC,
 // and only when told to over USB: "SETRTC 2026-12-24T03:05:00" (UTC; see set_rtc.py).
 // One JSON line per second over USB, and the same values on the screen.
 // Every reading is "ok", "stale" (last good value is old) or "missing" (null: no
-// value is ever invented). Time can also be "no_fix", power "no_supply" (the chip answers
-// but sees under 3 V, so nothing is wired). The knob changes the view, never a setting. Position is never parsed, printed or shown.
+// value is ever invented). Time can also be "no_fix", the clock "not_set", and power "no_supply",
+// "low" or "over_range": see readings.h. "age_ms" is how old a reading is. The knob changes the view, never a setting. Position is never parsed, printed or shown.
 #include <Wire.h>
 #include <SPI.h>
 #include <HardwareSerial.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7735.h>
 #include <esp_system.h>
-#include "ui.h"
+#include <esp_timer.h>
+#include "line.h"
 
-#define VERSION "0.4"
+#define VERSION "0.5"
 
 // as fitted 2026-12-23; encoder 12-27
 static const int KNOB_SW = 1, KNOB_A = 14, KNOB_B = 41;    // port 1 (order from upstream's Mini variant)
@@ -20,25 +21,17 @@ static const int LCD_CS = 5, LCD_RST = 18, LCD_DC = 21;   // port 5
 static const int GPS_RX = 40, PPS = 6;                    // port 6
 static const int DHT = 16;                                // port 3 IO1
 static const uint8_t INA = 0x40, RTC = 0x68;              // ports 4 and 7
-static const float SHUNT_OHM = 0.1f;                      // ASSUMED, read it off the module
+static const float SHUNT_OHM = 0.1f;                      // from Axiometa's product page; not measured
 
 static Adafruit_ST7735 lcd(&SPI, LCD_CS, LCD_DC, LCD_RST);
 static HardwareSerial gps(1);
 
-struct Track {                       // when did this last give a good answer?
-  uint32_t at = 0; bool ever = false;
-  void hit() { at = millis(); ever = true; }
-  const char *st(uint32_t okMs, uint32_t goneMs) const {
-    if (!ever) return "missing";
-    uint32_t a = millis() - at;
-    return a <= okMs ? "ok" : a <= goneMs ? "stale" : "missing";
-  }
-};
+static int64_t now64() { return esp_timer_get_time() / 1000; }   // ms since start; never wraps
 static bool gone(const char *s) { return isGone(s); }
 static GFXcanvas16 canvas(160, 80);
 
 // ---- GPS ----
-static Track tGps, tGga, tGsv; static String utc, date, rmc, used; static int inView[6]; static uint32_t badSum = 0;
+static Track tGps, tGga, tGsv; static String utc, date, rmc, used; static Sats sats; static uint32_t badSum = 0;
 static const char *SYS[6] = {"GP", "GL", "GA", "GB", "BD", "GQ"};
 static volatile uint32_t ppsN = 0, ppsAt = 0;
 // One pulse a second is real. Edges closer than 0.5 s are plug contact or noise: not counted.
@@ -61,9 +54,9 @@ static void gpsFeed() {
         if (x != strtol(buf.substring(st + 1).c_str(), nullptr, 16)) badSum++;
         else {
           String s = buf.substring(0, st), t = s.substring(2, 5);
-          if (t == "RMC") { tGps.hit(); utc = field(s, 1); rmc = field(s, 2); date = field(s, 9); }
-          else if (t == "GGA") { tGga.hit(); used = field(s, 7); }
-          else if (t == "GSV") { tGsv.hit(); for (int k = 0; k < 6; k++) if (s.startsWith(SYS[k])) inView[k] = field(s, 3).toInt(); }
+          if (t == "RMC") { tGps.hit(now64()); utc = field(s, 1); rmc = field(s, 2); date = field(s, 9); }
+          else if (t == "GGA") { tGga.hit(now64()); used = field(s, 7); }
+          else if (t == "GSV") { for (int k = 0; k < 6; k++) if (s.startsWith(SYS[k])) { tGsv.hit(now64()); sats.hit(k, field(s, 3).toInt(), now64()); } }
         }
       }
       buf = "";
@@ -94,21 +87,19 @@ static bool reg(uint8_t a, uint8_t rg, uint8_t *r, int n) {
   for (int i = 0; i < n; i++) r[i] = Wire.read();
   return true;
 }
-static Track tPwr; static float volts, amps; static bool pwrOvf = false;
+static Track tPwr; static Power pwr;
 static void pwrRead() {
   uint8_t s[2], b[2];
   if (!reg(INA, 0x01, s, 2) || !reg(INA, 0x02, b, 2)) return;
   uint16_t bv = ((uint16_t)b[0] << 8) | b[1];
-  volts = (bv >> 3) * 0.004f; pwrOvf = bv & 1;
-  amps = (int16_t)(((uint16_t)s[0] << 8) | s[1]) * 0.00001f / SHUNT_OHM;
-  tPwr.hit();
+  if (pwr.read(bv, (int16_t)(((uint16_t)s[0] << 8) | s[1]), SHUNT_OHM)) tPwr.hit(now64());
 }
 static Track tRtc; static bool rtcSet = false, rtcBatt = false, rtcLow = false; static char rtcTime[20] = "";
 static int bcd(uint8_t v) { return (v >> 4) * 10 + (v & 15); }
 static void rtcRead() {
   uint8_t r[10];
   if (!reg(RTC, 0x00, r, 10)) return;
-  tRtc.hit();
+  tRtc.hit(now64());
   rtcSet = !(r[3] & 0x80);                                 // OS flag: the clock stopped at some point
   uint8_t pm = r[2] >> 5; rtcBatt = pm != 7 && pm != 2 && pm != 3 && pm != 6;  // battery switchover enabled?
   rtcLow = r[2] & 0x04;                                    // battery low or absent; only means something with rtcBatt
@@ -166,8 +157,8 @@ static long epoch(int Y, int M, int D, int h, int m, int s) {   // UTC seconds
   Y -= M <= 2; long era = Y / 400, yoe = Y - era * 400, doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1;
   return (era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468) * 86400L + h * 3600L + m * 60 + s;
 }
-static void hst(long e, char *clk, char *day) {
-  time_t t = e - 36000; struct tm q; gmtime_r(&t, &q);
+static void local(long e, char *clk, char *day) {
+  time_t t = e + ZONE_S; struct tm q; gmtime_r(&t, &q);
   strftime(clk, 9, "%H:%M:%S", &q); if (day) strftime(day, 16, "%Y-%m-%d", &q);
 }
 
@@ -216,51 +207,40 @@ void loop() {
   if (knobFeed()) show();
   if ((int32_t)(millis() - next) < 0) { delay(2); return; }
   next += 1000; if ((int32_t)(millis() - next) > 0) next = millis() + 1000;
-  if ((int32_t)(millis() - envNext) >= 0) { envNext = millis() + 3000; if (envRead()) tEnv.hit(); gpsFeed(); }
+  if ((int32_t)(millis() - envNext) >= 0) { envNext = millis() + 3000; if (envRead()) tEnv.hit(now64()); gpsFeed(); }
   pwrRead(); rtcRead();
 
-  const char *sg = tGps.st(2500, 30000), *se = tEnv.st(7000, 60000), *sp0 = tPwr.st(2500, 30000), *sr = tRtc.st(2500, 30000);
-  const char *sp = isOk(sp0) && volts < 3.0f ? "no_supply" : sp0;   // unwired, the input floats near 0.9 V
-  static uint32_t ppsSeen = 0; static Track tPps; if (ppsN != ppsSeen) { ppsSeen = ppsN; tPps.hit(); }
-  const char *spp = tPps.st(2500, 30000);
+  const int64_t T = now64();
+  const char *sg = tGps.st(T, 2500, 30000), *se = tEnv.st(T, 7000, 60000), *sp = pwr.st(tPwr.st(T, 2500, 30000)), *sr = rtcState(tRtc.st(T, 2500, 30000), rtcSet);
+  static uint32_t ppsSeen = 0; static Track tPps; if (ppsN != ppsSeen) { ppsSeen = ppsN; tPps.hit(T - (uint32_t)(millis() - ppsAt)); }   // when it came, not when we looked
+  const char *spp = tPps.st(T, 2500, 30000);
   if (gone(sg)) spp = "missing"; else if (!isOk(sg) && isOk(spp)) spp = "stale";   // no GPS, no trusted pulse
   // GPS missing: reopen our serial port every 20 s. raw_bytes growing only after a reopen = our
   // port was stuck; raw_bytes flat through several reopens = the module is not talking.
   static uint32_t openAt = 0;
   if (!gone(sg)) openAt = millis(); else if (millis() - openAt > 20000) { gps.end(); gpsOpen(); reopens++; openAt = millis(); }
-  int seen = 0; for (int v : inView) seen += v;
   bool fix = rmc == "A", timed = utc.length() >= 6 && date.length() == 6;
   // time: "ok" only with a fix; "no_fix" = the GPS says a time but has not confirmed it
-  const char *stm = gone(sg) || !timed ? "missing" : sg[0] == 's' ? "stale" : fix ? "ok" : "no_fix";
+  const char *stm = gone(sg) || !timed ? "missing" : !isOk(sg) ? "stale" : fix ? "ok" : "no_fix";
 
-  // counts are null when the GPS is missing or has not said them yet, never 0
-  bool usedKnown = !gone(sg) && !gone(tGga.st(2500, 30000)) && used.length(), seenKnown = !gone(sg) && !gone(tGsv.st(7000, 30000));
-  char us[8] = "null", se2[8] = "null";
-  if (usedKnown) snprintf(us, sizeof us, "%d", (int)used.toInt());
-  if (seenKnown) snprintf(se2, sizeof se2, "%d", seen);
-  Serial.printf("{\"v\":\"" VERSION "\",\"seq\":%lu,\"up_ms\":%lu,\"reset\":\"%s\",", (unsigned long)++seq, (unsigned long)millis(), resetWhy());
-  Serial.printf("\"gps\":{\"st\":\"%s\",\"fix\":%s,\"seen\":%s,\"used\":%s,\"bad\":%lu,\"pps\":%lu,\"pps_st\":\"%s\",\"raw_bytes\":%lu,\"reopens\":%lu},", sg, gone(sg) ? "null" : fix ? "true" : "false", se2, us, (unsigned long)badSum, (unsigned long)ppsN, spp, (unsigned long)rawN, (unsigned long)reopens);
-  if (stm[0] == 'm') Serial.print("\"time\":{\"st\":\"missing\",\"utc\":null},");
-  else Serial.printf("\"time\":{\"st\":\"%s\",\"utc\":\"20%s-%s-%sT%s:%s:%sZ\"},", stm, date.substring(4, 6).c_str(), date.substring(2, 4).c_str(), date.substring(0, 2).c_str(), utc.substring(0, 2).c_str(), utc.substring(2, 4).c_str(), utc.substring(4).c_str());
-  if (gone(se)) Serial.print("\"env\":{\"st\":\"missing\",\"c\":null,\"rh\":null},");
-  else Serial.printf("\"env\":{\"st\":\"%s\",\"c\":%.1f,\"rh\":%.1f},", se, degC, rh);
-  if (gone(sp)) Serial.print("\"power\":{\"st\":\"missing\",\"v\":null,\"a\":null},");
-  else Serial.printf("\"power\":{\"st\":\"%s\",\"v\":%.3f,\"a\":%.4f,\"overflow\":%s,\"shunt_ohm_assumed\":%.2f},", sp, volts, amps, pwrOvf ? "true" : "false", SHUNT_OHM);
-  if (gone(sr)) Serial.print("\"rtc\":{\"st\":\"missing\",\"set\":null,\"time\":null}");
-  else if (!rtcSet) Serial.printf("\"rtc\":{\"st\":\"%s\",\"set\":false,\"battery_on\":%s,\"battery_low\":%s,\"time\":null}", sr, rtcBatt ? "true" : "false", !rtcBatt ? "null" : rtcLow ? "true" : "false");
-  else Serial.printf("\"rtc\":{\"st\":\"%s\",\"set\":true,\"battery_on\":%s,\"battery_low\":%s,\"time\":\"%s\"}", sr, rtcBatt ? "true" : "false", !rtcBatt ? "null" : rtcLow ? "true" : "false", rtcTime);
-
-  Serial.printf(",\"ui\":{\"page\":%d,\"turns\":%ld,\"presses\":%lu}}\n", (int)page, turns, (unsigned long)presses);
-
-  View &w = view;
+  View &w = view;                                          // the screen and the data line both come from this
   w.time = stm; w.gps = sg; w.env = se; w.pwr = sp; w.rtc = sr; w.pps = spp;
-  w.fix = fix; w.seen = seenKnown ? seen : -1; w.used = usedKnown ? (int)used.toInt() : -1; w.bad = badSum; w.pulses = ppsN;
-  w.c = degC; w.rh = rh; w.v = volts; w.a = amps; w.overflow = pwrOvf;
-  w.rtcSet = rtcSet; w.rtcBatt = rtcBatt; w.rtcLow = rtcLow;
-  w.upS = millis() / 1000; w.turns = turns; w.presses = presses; w.version = VERSION; w.why = resetWhy(); w.whyBad = resetBad(w.why);
+  tGps.age(T, w.gpsAge, sizeof w.gpsAge); tPps.age(T, w.ppsAge, sizeof w.ppsAge); tEnv.age(T, w.envAge, sizeof w.envAge);
+  tPwr.age(T, w.pwrAge, sizeof w.pwrAge); tRtc.age(T, w.rtcAge, sizeof w.rtcAge); strcpy(w.timeAge, timed ? w.gpsAge : "null");
+  w.fix = fix; w.bad = badSum; w.pulses = ppsN; w.raw = rawN; w.reopens = reopens;
+  w.seen = countKnown(sg, tGsv.st(T, 7000, 30000)) ? sats.seen() : -1;
+  w.used = countKnown(sg, tGga.st(T, 2500, 30000)) && used.length() ? (int)used.toInt() : -1;
+  w.c = degC; w.rh = rh; w.v = pwr.v; w.a = pwr.a; w.over = pwr.over; w.shunt = SHUNT_OHM;
+  w.rtcSet = rtcSet; w.rtcBatt = rtcBatt; w.rtcLow = rtcLow; strcpy(w.rtcUtc, rtcTime);
+  w.seq = ++seq; w.upMs = T; w.page = (int)page; w.turns = turns; w.presses = presses; w.version = VERSION; w.why = resetWhy(); w.whyBad = resetBad(w.why);
   long g = 0, k = 0;
-  if (!gone(stm)) { g = epoch(2000 + date.substring(4, 6).toInt(), date.substring(2, 4).toInt(), date.substring(0, 2).toInt(), utc.substring(0, 2).toInt(), utc.substring(2, 4).toInt(), utc.substring(4, 6).toInt()); hst(g, w.clock, w.date); }
-  if (!gone(sr) && rtcSet) { k = epoch(atoi(rtcTime), atoi(rtcTime + 5), atoi(rtcTime + 8), atoi(rtcTime + 11), atoi(rtcTime + 14), atoi(rtcTime + 17)); hst(k, w.rtcClock, nullptr); }
+  if (!gone(stm)) {
+    snprintf(w.utc, sizeof w.utc, "20%s-%s-%sT%s:%s:%sZ", date.substring(4, 6).c_str(), date.substring(2, 4).c_str(), date.substring(0, 2).c_str(), utc.substring(0, 2).c_str(), utc.substring(2, 4).c_str(), utc.substring(4).c_str());
+    g = epoch(2000 + date.substring(4, 6).toInt(), date.substring(2, 4).toInt(), date.substring(0, 2).toInt(), utc.substring(0, 2).toInt(), utc.substring(2, 4).toInt(), utc.substring(4, 6).toInt()); local(g, w.clock, w.date);
+  }
+  if (!gone(sr) && rtcSet) { k = epoch(atoi(rtcTime), atoi(rtcTime + 5), atoi(rtcTime + 8), atoi(rtcTime + 11), atoi(rtcTime + 14), atoi(rtcTime + 17)); local(k, w.rtcClock, nullptr); }
   w.diffKnown = isOk(stm) && isOk(sr) && rtcSet; w.diff = k - g;   // can be off by 1 s: the two are read moments apart
+  static char out[1024];
+  if (line(out, sizeof out, w) > 0) Serial.println(out);
   show();
 }

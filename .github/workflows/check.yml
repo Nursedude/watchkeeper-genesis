@@ -1,0 +1,26 @@
+name: check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: "1.6.0"
+      - name: Install the board support and libraries
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.13
+          arduino-cli lib install "Adafruit GFX Library@2.0.1" "Adafruit ST7735 and ST7789 Library@1.11.0"
+      - name: Rules, screens and tools, no board needed
+        run: |
+          gfx=$(find "$(arduino-cli config get directories.user)" -name Adafruit_GFX.cpp | head -1)
+          GFX=$(dirname "$gfx") ./check.sh
+      - name: Compile for the Genesis One
+        run: arduino-cli compile -b esp32:esp32:axiometa_genesis_one sketches/watchkeeper
