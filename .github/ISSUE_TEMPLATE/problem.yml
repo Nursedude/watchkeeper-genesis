@@ -1,0 +1,35 @@
+name: Something is wrong
+description: It did not build, it stopped, or it showed something that was not true.
+title: "Problem: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Mahalo for telling us. A reading that looks fine but is false is the most useful thing you can report.
+        This page is public: please leave out your address, passwords and anything else private.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: It is on the BOARD page of the screen, and in "v" on every line. "Did not get that far" is fine.
+    validations:
+      required: true
+  - type: textarea
+    id: parts
+    attributes:
+      label: Which board and modules, and which port is each one in?
+      description: Say if a battery is fitted, and what the USB is plugged into.
+    validations:
+      required: true
+  - type: textarea
+    id: line
+    attributes:
+      label: One line of output, or the error message
+      description: "From: python3 read_board.py /dev/serial/by-id/<your board> 10. The line never holds your position."
+      render: text
