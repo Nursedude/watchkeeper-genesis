@@ -14,6 +14,9 @@ an operations center for radio mesh networks, built by a ham radio operator in H
 **Where it stands.** A working prototype on a bench: one board, one set of modules, one battery.
 It has not been in the field, and it has no case yet.
 
+**Not ready to copy yet.** Look around and borrow what is useful. Nobody has built a second one, and
+there is no wiring diagram, so please do not rely on this page alone to build yours.
+
 | | |
 |---|---|
 | Want to build one? | [What is on the board](#what-is-on-the-board), then [Build and flash](#build-and-flash) |
