@@ -24,7 +24,7 @@ It has not been in the field, and it has no case yet.
 
 | Part | Tried on the real board | Not tried yet |
 |---|---|---|
-| Data line | 24 hours, 86,400 of 86,400 readings (v0.1); 6 hours, 21,600 of 21,600, none damaged (v0.5) | v0.6 for 6 hours: running now; a week without a break |
+| Data line | 24 hours, 86,400 of 86,400 readings (v0.1); 6 hours, 21,600 of 21,600, none damaged (v0.5, and again on v0.6) | a week without a break |
 | GPS, clock, climate, power chip | read ok; each one pulled out by hand until it said missing (v0.1 to v0.3). **Plugging the GPS back in with the power on restarted the board once** | pulling them out again on v0.5 or v0.6 |
 | Power monitor | the chip answers, and says `no_supply` with nothing connected | **a real supply**, so `low`, `over_range` and the volts and amps themselves |
 | Clock module | kept the time with the power off, and matched the GPS to the second (v0.4) | `not_set` since v0.5 |
