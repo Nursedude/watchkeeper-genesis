@@ -29,6 +29,7 @@ It has not been in the field, and it has no case yet.
 | Power monitor | the chip answers, and says `no_supply` with nothing connected | **a real supply**, so `low`, `over_range` and the volts and amps themselves |
 | Clock module | kept the time with the power off, and matched the GPS to the second (v0.4) | `not_set` since v0.5 |
 | Screen and knob | one click turns one page (v0.6) | a second board |
+| Saved readings (new in v0.7) | 11 minutes saving every second: no live reading lost, no GPS sentence damaged. 193 of 193 saved readings read back in order. A wrong clear number was refused | **the power cut by hand while it saves**; a night on battery; a flash that holds something else; a week |
 | Battery | 6 minutes with the USB out, no restart (an early v0.6 build), and 76 seconds on a later one; says `none` with no battery (v0.6 as released) | running it down to empty, `low`, a full charge, a second battery |
 
 The rules behind every state, and every screen page, are also tested on a computer with each change.
@@ -59,28 +60,45 @@ firmware's own code, with sample values.*
 battery in, pulling the USB does not turn the board off. Check which way round the module goes.
 [What we learned](docs/LESSONS.md) says why.
 
-Three of the parts, by Axiometa's own numbers: the
-[Genesis One](https://www.axiometa.io/products/axiometa-genesis-gen-1) is AXMT-MTX0010, the
-[temperature and humidity module](https://www.axiometa.io/products/dht11) AX22-0011, and the
-[power monitor](https://www.axiometa.io/products/power-monitor-ina219) AX22-0048. The clock
-module also needs its battery.
+The clock module also needs its battery.
 
 **It stops when its USB power stops.** Today it is powered by the computer it watches, so if
 that computer loses power, Watchkeeper goes dark with it. The Genesis One can take a battery: with
 a LiPo cell fitted, ours ran for six minutes with the USB out and did not restart. Longer runs
-are still to do.
+are still to do. From v0.7 it also [keeps its readings](#readings-kept-on-the-board) while no
+computer is listening.
+
+### What it costs
+
+| Part | Axiometa number | Price seen |
+|---|---|---|
+| [Genesis One](https://www.axiometa.io/products/axiometa-genesis-gen-1) | AXMT-MTX0010 | $34.49 |
+| [GPS, ATGM336H](https://www.axiometa.io/products/gnss-gps-sensor-atgm336h-6n-74), antenna included | AX22-0058 | $20.99 |
+| [0.96" screen](https://www.axiometa.io/products/ips-lcd-0-96) | AX22-0034 | $13.49 |
+| [Power monitor, INA219](https://www.axiometa.io/products/power-monitor-ina219) | AX22-0048 | $11.99 |
+| [Clock, PCF8523](https://www.axiometa.io/products/rtc-pcf8523) | AX22-0051 | $7.49 |
+| [Temperature and humidity](https://www.axiometa.io/products/dht11) | AX22-0011 | $7.49 |
+| [Rotary encoder](https://www.axiometa.io/products/rotary-encoder) | AX22-0003 | $5.99 |
+| **Total** | | **$101.93** |
+
+In US dollars, before shipping and tax, and without the clock's coin cell or a LiPo battery.
+**Check before you buy.** These are list prices found by web search on 29 December 2026, not read
+live in the shop. The shop's pages did not agree on whether the Genesis One was in stock, and showed the
+clock at $5.49 in one place. Memory chips have gone up a lot this year, and boards like this one carry them.
 
 ## One line of output
 
 ```json
-{"v":"0.5","schema":1,"seq":82,"up_ms":86232,"reset":"usb reset",
- "gps":{"st":"ok","age_ms":530,"fix":true,"seen":22,"used":16,"bad":0,"pps":86,"pps_st":"ok","pps_age_ms":564,"raw_bytes":83226,"reopens":0},
- "time":{"st":"ok","age_ms":530,"utc":"2026-12-29T12:29:17.00Z"},
- "env":{"st":"ok","age_ms":1979,"c":19.8,"rh":69.0},
- "power":{"st":"no_supply","age_ms":1,"v":0.900,"a":-0.0002,"shunt_ohm":0.10},
- "rtc":{"st":"ok","age_ms":0,"set":true,"battery_on":true,"battery_low":false,"time":"2026-12-29T12:29:19"},
+{"v":"0.7-dev","schema":1,"seq":6889,"up_ms":6899443,"reset":"usb reset",
+ "gps":{"st":"ok","age_ms":309,"fix":true,"seen":28,"used":22,"bad":41,"pps":6899,"pps_st":"ok","pps_age_ms":351,"raw_bytes":7220463,"reopens":0},
+ "time":{"st":"ok","age_ms":309,"utc":"2026-12-30T04:47:19.00Z"},
+ "env":{"st":"ok","age_ms":2,"c":19.7,"rh":69.8},
+ "power":{"st":"no_supply","age_ms":1,"v":0.900,"a":-0.0001,"shunt_ohm":0.10},
+ "rtc":{"st":"ok","age_ms":0,"set":true,"battery_on":true,"battery_low":false,"time":"2026-12-30T04:47:22"},
+ "batt":{"st":"ok","v":4.10,"host":true,"away_n":0,"away_s":null,"away_min_v":null},
+ "store":{"st":"ok","last":951,"lost":0},
  "ui":{"page":0,"turns":0,"presses":0},
- "crc":"d8fb8377"}
+ "crc":"de422cc2"}
 ```
 
 It is one line on the wire; it is broken up here to fit. A missing value is `null`, never 0.
@@ -108,7 +126,7 @@ Some readings have a state of their own:
 **New in v0.6: the board's own battery.** A `batt` block for a single LiPo cell on the
 Genesis One's connector, for example
 `"batt":{"st":"ok","v":4.05,"host":true,"away_n":1,"away_s":373,"away_min_v":3.85}`.
-`v` is the voltage on the battery line. The output above is from v0.5.
+`v` is the voltage on the battery line.
 
 | batt | Meaning |
 |---|---|
@@ -126,8 +144,41 @@ in 30 s, or has a loose plug, reads `none`. And when a battery is taken out with
 `away_s` is how many seconds the board last ran with no computer, and `away_min_v` the lowest
 voltage in that time. A restart forgets both.
 
+**New in v0.7: the `store` block** says whether readings are being kept on the board. `last` is
+the number of the newest one, and `lost` how many could not be saved since the start.
+
+| store | Meaning |
+|---|---|
+| `ok` | one reading a minute is being saved |
+| `not_ours` | that part of the flash holds something that is not our readings. Nothing is saved until you clear it, so nothing of yours is overwritten |
+| `failed`, `off` | the flash did not work, or was not opened. Nothing is saved |
+
 **Coming from v0.4:** `overflow` is gone and `shunt_ohm_assumed` is now `shunt_ohm`. A stopped
 clock was `ok` with no time; it is now `not_set`.
+
+## Readings kept on the board
+
+*In test, not released.* Once a minute the board saves what it knows in its own flash: the time,
+every state and every value, and why and when it last started. That goes on when the computer is
+off or the cable is out, for as long as the board has power. It keeps at least the newest 49,024
+readings, about 34 days, then writes over the oldest. **Position is never saved.**
+
+To fetch them, stop `log_board.py` first, then:
+
+```bash
+python3 get_saved.py /dev/serial/by-id/<your board> saved.jsonl
+```
+
+Run it again later and it adds only what is new. It writes nothing unless every reading arrived
+whole. To empty the board afterwards, add `--then-clear`: it erases only after everything is safely in
+the file. Clearing takes about 8 seconds. In that time there are no live lines, and some GPS
+sentences are cut short, so `bad` goes up.
+
+If `store` says `not_ours`, `--erase-unknown` erases what is there. Be sure you do not want it.
+
+- **Saved times come from the GPS, or from the clock module when the GPS has no time;** `utc_from` says which. With neither, the time is `null`, and the running number still gives the order.
+- **A clock drifts.** Ours gains 1.0 to 1.3 seconds a day, so set it now and then. The sample line above shows it 3 seconds ahead of the GPS, about 3 days after it was set.
+- **Each reading has its own checksum.** One cut short by a power failure is skipped, never guessed. We tested that with 6,000 pretend power cuts on a computer, not yet by hand.
 
 ## Build and flash
 
@@ -163,6 +214,7 @@ top of `sketches/watchkeeper/ui.h`. There is no summer time. The data line is al
 
 - `sketches/`: `bus_lines` (is something holding the I2C bus?), `i2c_scan`, `gps_listen`, `port3_probe`.
 - `read_board.py` reads for a few seconds. `log_board.py` logs next to the computer's clock.
+- `get_saved.py` fetches the [readings kept on the board](#readings-kept-on-the-board) (v0.7).
 - `set_rtc.py` sets the clock module from a Linux computer that is synced to network time. The firmware never sets it by itself.
 - `check.sh` runs every check that needs no board: the rules that decide a state, every screen page, and the Python tools.
 
@@ -194,6 +246,10 @@ Genesis board. What it has to allow for:
 - **Clock battery:** replaceable.
 - **A spare port or two,** so a module can be added later.
 
+**To start from:** Axiometa says 3D models of its boards and modules are on its product pages, linked
+under [What it costs](#what-it-costs). Someone else is writing a
+[case generator for the Genesis Mini](https://github.com/yashs03-hub/axiometa-case). We have used neither yet.
+
 Bench use first; a weatherproof one for a field site would come after that. Ideas,
 sketches and "we tried that, it did not work" are all welcome: please open an issue.
 
@@ -208,6 +264,7 @@ sketches and "we tried that, it did not work" are all welcome: please open an is
 
 | Version | Made on | What changed |
 |---|---|---|
+| **0.7** | not released | Saves one reading a minute on the board, so a missing computer or a pulled cable no longer means a gap. `get_saved.py` fetches them. New `store` block. |
 | **0.6** | 2026-12-29 | The board's own battery: a `batt` block and a screen page. One knob click now turns one page; it took two. The main page shows the battery, and whether a computer is connected. The power page is now called EXT POWER. |
 | **0.5** | 2026-12-29 | Every line ends in a checksum, because a line could lose its middle and still look right. New states `not_set` and `over_range`. Every block has an age, and the line has a `schema` number. A sensor dead for 49 days could read ok for a moment; fixed. Lines from v0.4 are not accepted by the new tools. |
 | **0.4** | 2026-12-27 | First public version. The board says why it last restarted. |
