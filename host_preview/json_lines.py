@@ -11,7 +11,7 @@ n = 0
 for text in sys.stdin:
     if damage(text.strip()):
         sys.exit(f"{damage(text.strip())}: {text}")
-    if set(json.loads(text)) != BLOCKS:
+    if set(json.loads(text)) not in (BLOCKS, {"store", "crc"}):
         sys.exit(f"blocks differ: {text}")
     n += 1
 if not n:

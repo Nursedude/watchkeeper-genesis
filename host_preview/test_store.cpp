@@ -121,6 +121,14 @@ int main(int argc, char **argv) {
     eq("clear", h.clear(), 1); good = 0; for (uint32_t k = 0; k < h.slots; k++) good += h.get(k, q) != BLANK; eq("leaves nothing", good, 0); eq("this start keeps its number", h.start, 2); }
   { Chip c(4 * SECTOR); Reading q; for (int s = 1; s <= 3; s++) { Ring<Chip> g(c); g.open(); g.save(some(1)); g.save(some(2)); } Ring<Chip> g(c); g.open(); std::string seen; for (uint32_t k = 0; k < g.slots; k++) if (g.get(k, q) == GOOD) seen += std::to_string(q.start) + ":" + std::to_string(q.upS) + " "; is("each start and its own seconds show", seen.c_str(), "1:60 1:120 2:60 2:120 3:60 3:120 "); }
 
+  // ---- when to save: a GPS burst of 100 ms at the start of each second, a look every 2 ms ----
+  { Turn t; int saves = 0, during = 0, late = 0; int64_t byte = 0; for (int64_t now = 0; now < 3600000; now += 2) { if (now % 1000 < 100) byte = now; if (now % 1000 == 50) t.take(now, 60000); if (t.go(now, byte)) { saves++; during += now % 1000 < 100; late += now % 1000 > 600; } }
+    eq("an hour, one a minute, the first at 20 s", saves, 60); eq("never during the burst", during, 0); eq("never near the next one", late, 0); eq("none forced", t.forced, 0); }
+  { Turn t; int saves = 0; for (int64_t now = 0; now < 200000; now += 2) { t.take(now, 60000); saves += t.go(now, 0); } eq("no GPS: saved all the same", saves, 3); eq("and not called forced", t.forced, 0); }
+  { Turn t; int saves = 0; for (int64_t now = 0; now < 200000; now += 2) { t.take(now, 60000); saves += t.go(now, now); } eq("a GPS that never stops: saved all the same", saves, 3); eq("and counted", t.forced, 3); eq("after 5 s", t.longest, 5000); }
+  { Chip c(4 * SECTOR); Ring<Chip> g(c); g.open(); g.save(some(1)); static char o[512]; Turn t; Times m; int k = storeLine(o, sizeof o, g, t, m); eq("the answer fits", k > 0, 1); fprintf(stderr, "%s\n", o); eq("too small a buffer sends nothing", storeLine(o, 60, g, t, m), -1);
+    g.saved = g.lost = g.last = g.start = g.slots = t.forced = t.longest = m.open = m.write = m.erase = m.erases = 0xFFFFFFFF; g.st = "not_ours"; eq("so does the longest", storeLine(o, sizeof o, g, t, m) > 0, 1); }
+
   { int stuckAt = 0; for (int k = 0; k < 4 * 20; k++) { Chip c(4 * SECTOR); { Ring<Chip> g(c); g.open(); for (int i = 0; i < 700; i++) g.save(some(i)); c.cut = k % 4; try { g.clear(); } catch (Cut &) {} } c.cut = -1; Ring<Chip> g(c); g.open(); stuckAt += !isOk(g.st) || !g.save(some(1)); } eq("power lost while clearing: still a ring", stuckAt, 0); }
   printf("%d mixes of states, %d checks, %d failed\n", mixes, all, bad); return bad != 0;
 }

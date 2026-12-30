@@ -134,3 +134,30 @@ template <class F> struct Ring {
     open(); start = keep; return isOk(st);
   }
 };
+
+// When to save. The flash cannot be read while it is written or erased, and the GPS port then
+// has room for only 128 bytes, about 11 ms. The GPS talks in one burst a second, so a reading
+// waits for the silence after it. If none comes in 5 s it is saved all the same, and counted.
+struct Turn {
+  int64_t due = 20000, since = 0; bool have = false; uint32_t forced = 0, longest = 0;   // the first one 20 s after the start
+  bool take(int64_t now, int64_t every) { if (now < due) return false; due += every; if (due <= now) due = now + every; have = true; since = now; return true; }
+  bool go(int64_t now, int64_t lastByte) {
+    if (!have) return false;
+    bool quiet = now - lastByte >= 60 && now - lastByte < 500;   // over 500 ms: the next burst is near, or there is no GPS
+    if (now - lastByte > 2000) quiet = true;                     // no GPS talking at all
+    if (!quiet && now - since < 5000) return false;
+    if (!quiet) forced++;
+    if (now - since > longest) longest = now - since;
+    have = false; return true;
+  }
+};
+
+// The answer to "STORE" over USB: how the saving goes. Longest times in microseconds, since this start.
+struct Times { uint32_t open = 0, write = 0, erase = 0, erases = 0; };
+template <class F> static int storeLine(char *o, size_t n, const Ring<F> &g, const Turn &t, const Times &m) {
+  int k = snprintf(o, n, "{\"store\":{\"st\":\"%s\",\"places\":%lu,\"last\":%lu,\"start\":%lu,\"saved\":%lu,\"lost\":%lu,\"forced\":%lu,\"wait_ms\":%lu,\"open_us\":%lu,\"write_us\":%lu,\"erase_us\":%lu,\"erases\":%lu}",
+    g.st, (unsigned long)g.slots, (unsigned long)g.last, (unsigned long)g.start, (unsigned long)g.saved, (unsigned long)g.lost, (unsigned long)t.forced, (unsigned long)t.longest,
+    (unsigned long)m.open, (unsigned long)m.write, (unsigned long)m.erase, (unsigned long)m.erases);
+  if (k <= 0 || (size_t)k + 20 > n) return -1;
+  return k + snprintf(o + k, n - k, ",\"crc\":\"%08lx\"}", (unsigned long)crc32(o, k));
+}

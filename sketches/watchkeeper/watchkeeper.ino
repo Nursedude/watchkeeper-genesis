@@ -1,4 +1,5 @@
-// Watchkeeper v0.6 (Genesis One). Switches no power. It writes to one chip, the RTC,
+// Watchkeeper v0.7 (Genesis One). Switches no power. It saves one reading a minute in its own flash
+// (store.h; "STORE" over USB says how that goes). It writes to one other chip, the RTC,
 // and only when told to over USB: "SETRTC 2026-12-24T03:05:00" (UTC; see set_rtc.py).
 // One JSON line per second over USB, and the same values on the screen.
 // Every reading is "ok", "stale" (last good value is old) or "missing" (null: no
@@ -11,9 +12,10 @@
 #include <Adafruit_ST7735.h>
 #include <esp_system.h>
 #include <esp_timer.h>
-#include "line.h"
+#include <esp_partition.h>
+#include "store.h"
 
-#define VERSION "0.6"
+#define VERSION "0.7-dev"
 
 // as fitted 2026-12-23; encoder 12-27
 static const int KNOB_SW = 1, KNOB_A = 14, KNOB_B = 41;    // port 1 (order from upstream's Mini variant)
@@ -36,7 +38,7 @@ static const char *SYS[6] = {"GP", "GL", "GA", "GB", "BD", "GQ"};
 static volatile uint32_t ppsN = 0, ppsAt = 0;
 // One pulse a second is real. Edges closer than 0.5 s are plug contact or noise: not counted.
 static void IRAM_ATTR onPps() { uint32_t t = millis(); if (t - ppsAt >= 500) { ppsN = ppsN + 1; ppsAt = t; } }
-static uint32_t rawN = 0, reopens = 0;                     // every byte received, good or not; times the port was reopened
+static int64_t rawAt = 0; static uint32_t rawN = 0, reopens = 0;                     // every byte received, good or not; times the port was reopened
 static void gpsOpen() { gps.setRxBufferSize(4096); gps.begin(115200, SERIAL_8N1, GPS_RX, -1); }
 static String field(const String &s, int n) {
   int a = 0; while (n--) { a = s.indexOf(',', a); if (a < 0) return ""; a++; }
@@ -45,7 +47,7 @@ static String field(const String &s, int n) {
 static void gpsFeed() {
   static String buf;
   while (gps.available()) {
-    char c = gps.read(); rawN++;
+    char c = gps.read(); rawN++; rawAt = now64();
     if (c == '$') buf = "";
     else if (c == '\n' || c == '\r') {
       int st = buf.indexOf('*');
@@ -130,11 +132,29 @@ static void setRtc(const char *c) {
   bool same = back && b[0] == 0 && (b[2] & 0xE0) == 0 && b[3] == t[0] && b[4] == t[1] && b[5] == t[2] && b[6] == t[3] && b[8] == t[5] && b[9] == t[6];
   Serial.printf("{\"setrtc\":\"%s\",\"wrote\":%s,\"readback\":%s}\n", ok && same ? "ok" : "FAILED", ok ? "true" : "false", same ? "true" : "false");
 }
+// ---- readings kept on the board: one a minute, in the part of the flash set aside for files ----
+#ifndef SAVE_S
+#define SAVE_S 60                                          // a build that measures the flash uses 1
+#endif
+static Times took;
+struct Flash {
+  const esp_partition_t *p = nullptr;
+  static uint32_t since(int64_t t) { return (uint32_t)(esp_timer_get_time() - t); }
+  uint32_t size() { if (!p) p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr); return p ? p->size : 0; }
+  bool read(uint32_t at, void *o, uint32_t n) { return p && esp_partition_read(p, at, o, n) == ESP_OK; }
+  bool write(uint32_t at, const void *b, uint32_t n) { int64_t t = esp_timer_get_time(); bool ok = p && esp_partition_write(p, at, b, n) == ESP_OK; took.write = max(took.write, since(t)); return ok; }
+  bool erase(uint32_t at) { int64_t t = esp_timer_get_time(); bool ok = p && esp_partition_erase_range(p, at, SECTOR) == ESP_OK; took.erase = max(took.erase, since(t)); took.erases++; return ok; }
+};
+static Flash flash; static Ring<Flash> ring(flash); static Turn turn; static Reading pending;
+
+static void sendLine(char *s, int n);
 static void hostFeed() {
   static char b[48]; static size_t n = 0;
   while (Serial.available()) {
     char c = Serial.read();
-    if (c == '\n') { b[n] = 0; if (!strncmp(b, "SETRTC ", 7)) setRtc(b); n = 0; }
+    if (c == '\n') { b[n] = 0; if (!strncmp(b, "SETRTC ", 7)) setRtc(b);
+      else if (!strncmp(b, "STORE", 5)) { static char o[512]; int k = storeLine(o, sizeof o - 2, ring, turn, took); if (k > 0) sendLine(o, k); }
+      n = 0; }
     else if (n < sizeof b - 1) b[n++] = c;
   }
 }
@@ -201,6 +221,7 @@ static void sendLine(char *s, int n) {                     // s has room for two
 
 void setup() {
   Serial.setTxBufferSize(USB_ROOM); Serial.begin(115200);
+  { int64_t t = esp_timer_get_time(); ring.open(); took.open = Flash::since(t); }
   Wire.begin(SDA, SCL, 100000); Wire.setTimeOut(50);
   gpsOpen();
   pinMode(PPS, INPUT_PULLDOWN); attachInterrupt(PPS, onPps, RISING);
@@ -221,6 +242,7 @@ void loop() {
   static uint32_t next = millis(), envNext = 0, seq = 0;
   gpsFeed(); hostFeed();
   if (knobFeed()) show();
+  if (turn.go(now64(), rawAt)) ring.save(pending);
   if ((int32_t)(millis() - next) < 0) { delay(2); return; }
   next += 1000; if ((int32_t)(millis() - next) > 0) next = millis() + 1000;
   if ((int32_t)(millis() - envNext) >= 0) { envNext = millis() + 3000; if (envRead()) tEnv.hit(now64()); gpsFeed(); }
@@ -258,6 +280,8 @@ void loop() {
   }
   if (!gone(sr) && rtcSet) { k = epoch(atoi(rtcTime), atoi(rtcTime + 5), atoi(rtcTime + 8), atoi(rtcTime + 11), atoi(rtcTime + 14), atoi(rtcTime + 17)); local(k, w.rtcClock, nullptr); }
   w.diffKnown = isOk(stm) && isOk(sr) && rtcSet; w.diff = k - g;   // can be off by 1 s: the two are read moments apart
+  if (turn.have && T >= turn.due) ring.lost++;              // the last one never got its turn
+  if (turn.take(T, SAVE_S * 1000LL)) pending = take(w, g, k);
   static char out[1024];
   int len = line(out, sizeof out - 2, w); if (len > 0) sendLine(out, len);
   show();
