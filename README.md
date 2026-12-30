@@ -19,7 +19,7 @@ there is no wiring diagram, so please do not rely on this page alone to build yo
 
 | | |
 |---|---|
-| Want to build one? | [What is on the board](#what-is-on-the-board), then [Build and flash](#build-and-flash) |
+| Want to build one? | You can, but nobody has yet built it from this page alone. See [What is on the board](#what-is-on-the-board), then [Build and flash](#build-and-flash) |
 | Working with Genesis boards? | [What we learned on the bench](docs/LESSONS.md) |
 | Good with a 3D printer? | [Help us design the case](#help-us-design-the-case) |
 
