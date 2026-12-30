@@ -3,6 +3,7 @@
 // flash chip that loses power in the middle of its work.
 // A saved reading is never changed and never filled in. What was not known is saved as not known.
 #pragma once
+#include <time.h>
 #include "line.h"
 
 // One reading is 32 bytes. These three things may never change, in any version, so that every
@@ -125,13 +126,13 @@ template <class F> struct Ring {
     Slot s = look(b); if (s == GOOD) r = unpack(b); return s;
   }
 
-  // Erases everything. Only for a person who asked for it. From the end to the front: if the
+  // Erases everything, but the running number carries on. Only for a person who asked for it. From the end to the front: if the
   // power goes, what is left is still a ring, and the last piece is in the first sector.
   bool clear() {
     if (slots < 2 * PER) return false;
-    uint32_t keep = start;
+    uint32_t keep = start, number = last;
     for (uint32_t s = slots; s; s -= PER) if (!f.erase((s - PER) * REC)) { st = "failed"; return false; }
-    open(); start = keep; return isOk(st);
+    open(); start = keep; last = number; return isOk(st);
   }
 };
 
@@ -155,9 +156,55 @@ struct Turn {
 // The answer to "STORE" over USB: how the saving goes. Longest times in microseconds, since this start.
 struct Times { uint32_t open = 0, write = 0, erase = 0, erases = 0; };
 template <class F> static int storeLine(char *o, size_t n, const Ring<F> &g, const Turn &t, const Times &m) {
-  int k = snprintf(o, n, "{\"store\":{\"st\":\"%s\",\"places\":%lu,\"last\":%lu,\"start\":%lu,\"saved\":%lu,\"lost\":%lu,\"forced\":%lu,\"wait_ms\":%lu,\"open_us\":%lu,\"write_us\":%lu,\"erase_us\":%lu,\"erases\":%lu}",
+  int k = snprintf(o, n, "{\"store_detail\":{\"st\":\"%s\",\"places\":%lu,\"last\":%lu,\"start\":%lu,\"saved\":%lu,\"lost\":%lu,\"forced\":%lu,\"wait_ms\":%lu,\"open_us\":%lu,\"write_us\":%lu,\"erase_us\":%lu,\"erases\":%lu}",
     g.st, (unsigned long)g.slots, (unsigned long)g.last, (unsigned long)g.start, (unsigned long)g.saved, (unsigned long)g.lost, (unsigned long)t.forced, (unsigned long)t.longest,
     (unsigned long)m.open, (unsigned long)m.write, (unsigned long)m.erase, (unsigned long)m.erases);
   if (k <= 0 || (size_t)k + 20 > n) return -1;
   return k + snprintf(o + k, n - k, ",\"crc\":\"%08lx\"}", (unsigned long)crc32(o, k));
 }
+
+// One saved reading as a line. Its own name and its own checksum: it cannot pass for a live one.
+static int savedLine(char *o, size_t n, const Reading &r) {
+  char utc[28] = "null", from[12] = "null", seen[8] = "null", used[8] = "null", c[12] = "null", rh[12] = "null", v[12] = "null", a[12] = "null", bv[12] = "null";
+  if (r.utc != NK) { time_t t = r.utc; struct tm q; gmtime_r(&t, &q); strftime(utc, sizeof utc, "\"%Y-%m-%dT%H:%M:%SZ\"", &q); snprintf(from, sizeof from, "\"%s\"", name(S_FROM, r.from)); }
+  if (r.seen != NK) snprintf(seen, sizeof seen, "%d", (int)r.seen);
+  if (r.used != NK) snprintf(used, sizeof used, "%d", (int)r.used);
+  if (r.c10 != NK) snprintf(c, sizeof c, "%.1f", r.c10 / 10.0);
+  if (r.rh10 != NK) snprintf(rh, sizeof rh, "%.1f", r.rh10 / 10.0);
+  if (r.mv != NK) snprintf(v, sizeof v, "%.3f", r.mv / 1000.0);
+  if (r.a10k != NK) snprintf(a, sizeof a, "%.4f", r.a10k / 10000.0);
+  if (r.cellMv != NK) snprintf(bv, sizeof bv, "%.2f", r.cellMv / 1000.0);
+  auto w = [](const char *s) { return s ? s : "unknown"; };
+  int k = snprintf(o, n, "{\"saved\":{\"n\":%lu,\"start\":%lu,\"up_s\":%lu,\"reset\":\"%s\",\"utc\":%s,\"utc_from\":%s,\"time_st\":\"%s\",\"rtc_st\":\"%s\","
+    "\"gps\":{\"st\":\"%s\",\"fix\":%s,\"seen\":%s,\"used\":%s,\"pps_st\":\"%s\"},\"env\":{\"st\":\"%s\",\"c\":%s,\"rh\":%s},\"power\":{\"st\":\"%s\",\"v\":%s,\"a\":%s},\"batt\":{\"st\":\"%s\",\"v\":%s,\"host\":%s}}",
+    (unsigned long)r.n, (unsigned long)r.start, (unsigned long)r.upS, w(name(S_WHY, r.why)), utc, from, w(name(S_TIME, r.time)), w(name(S_RTC, r.rtc)),
+    w(name(S_BASE, r.gps)), r.fix == NK ? "null" : yn(r.fix), seen, used, w(name(S_BASE, r.pps)), w(name(S_BASE, r.env)), c, rh, w(name(S_PWR, r.pwr)), v, a, w(name(S_CELL, r.cell)), bv, yn(r.host));
+  if (k <= 0 || (size_t)k + 20 > n) return -1;
+  return k + snprintf(o + k, n - k, ",\"crc\":\"%08lx\"}", (unsigned long)crc32(o, k));
+}
+
+// Hands over the readings numbered above "after", oldest first, a line at a time so the live
+// line keeps its place. It ends with a count of what was sent and what could not be read.
+struct Handover {
+  bool on = false; uint32_t k = 0, base = 0, after = 0, newest = 0, sent = 0, damaged = 0, other = 0, unread = 0;
+  template <class F> void begin(const Ring<F> &g, uint32_t from) { *this = Handover(); on = true; base = g.at; after = from; newest = g.last; }
+  // The next line, or 0 = nothing yet, look again soon. A few places at a time: it must not hold up the rest.
+  template <class F> int next(char *o, size_t n, Ring<F> &g) {
+    if (!on) return 0;
+    for (int i = 0; i < 16 && k < g.slots; i++, k++) {
+      uint8_t b[REC]; Slot s = g.f.read((base + k) % g.slots * REC, b, REC) ? look(b) : UNREAD;
+      damaged += s == DAMAGED; other += s == OTHER; unread += s == UNREAD;
+      if (s != GOOD) continue;
+      Reading r = unpack(b); if (r.n <= after || r.n > newest) continue;   // over newest: saved since we began
+      k++; int l = savedLine(o, n, r); if (l > 0) sent++; return l > 0 ? l : 0;
+    }
+    if (k < g.slots) return 0;
+    on = false;
+    int l = snprintf(o, n, "{\"saved_end\":{\"st\":\"%s\",\"after\":%lu,\"newest\":%lu,\"sent\":%lu,\"damaged\":%lu,\"other_version\":%lu,\"unread\":%lu}", g.st, (unsigned long)after, (unsigned long)newest, (unsigned long)sent, (unsigned long)damaged, (unsigned long)other, (unsigned long)unread);
+    return l + snprintf(o + l, n - l, ",\"crc\":\"%08lx\"}", (unsigned long)crc32(o, l));
+  }
+};
+
+// "CLEARSAVED <number>": the number must be the newest reading's, as STORE gives it. So nobody
+// clears by a slip, or clears readings they have not seen.
+static bool clearAsked(const char *s, uint32_t last) { char *e; if (*s < '0' || *s > '9') return false; unsigned long n = strtoul(s, &e, 10); while (*e == '\r' || *e == ' ') e++; return !*e && n == last; }

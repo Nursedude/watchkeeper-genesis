@@ -29,6 +29,7 @@ struct View {
   uint32_t seq = 0, raw = 0, reopens = 0; float shunt = 0; int page = 0;
   int64_t upMs = 0; long turns = 0; uint32_t presses = 0; const char *version = "";
   float cell = 0; const char *cellSt = "none"; bool host = false, alone = false; uint32_t awayN = 0; long awayS = 0; float awayLow = 0;   // battery line; time without a computer (alone: still counting)
+  const char *store = "off"; uint32_t storeN = 0, storeLost = 0;   // readings kept on the board: state, newest number, not saved since the start
   const char *why = "unknown"; bool whyBad = false; // what caused the last restart
 };
 
@@ -109,6 +110,9 @@ static void draw(GFXcanvas16 &g, Page p, const View &w) {
     default:
       { char l[40]; snprintf(l, sizeof l, "v%s  knob %ld  press %lu", w.version, w.turns, (unsigned long)w.presses); put(g, 6, 17, 1, GREY, l); }
       snprintf(t, sizeof t, "up %ldd %02ld:%02ld", (long)(w.upMs / 86400000), (long)(w.upMs / 3600000 % 24), (long)(w.upMs / 60000 % 60)); put(g, 6, 28, 2, col, t);
+      if (isOk(w.store)) { if (w.storeLost) snprintf(t, sizeof t, "newest %lu, LOST %lu", (unsigned long)w.storeN, (unsigned long)w.storeLost); else snprintf(t, sizeof t, "newest saved: %lu", (unsigned long)w.storeN); }
+      else strcpy(t, !strcmp(w.store, "not_ours") ? "NOT SAVING: clear it" : "NOT SAVING: no flash");
+      put(g, 6, 45, 1, isOk(w.store) && !w.storeLost ? GREY : YELLOW, t);
       put(g, 6, 55, 1, GREY, "last restart:");
       put(g, 6, 64, 2, w.whyBad || w.why[0] == 'u' && w.why[1] == 'n' ? YELLOW : col, w.why);
   }

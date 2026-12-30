@@ -12,10 +12,12 @@ struct Check : GFXcanvas16 {
 int main() {
   View ok; ok.time = ok.gps = ok.env = ok.pwr = ok.rtc = ok.pps = "ok"; strcpy(ok.clock, "00:12:34"); strcpy(ok.date, "2026-12-27"); strcpy(ok.rtcClock, "00:12:37");
   ok.fix = true; ok.seen = 23; ok.used = 14; ok.c = 17.9; ok.rh = 67; ok.v = 5.02; ok.a = 1.234; ok.rtcSet = ok.rtcBatt = true; ok.diffKnown = true; ok.diff = 3; ok.upMs = 283000000; ok.turns = -128; ok.presses = 17; ok.version = "0.6"; ok.why = "power on"; ok.cell = 4.05; ok.cellSt = "ok"; ok.host = true; ok.awayN = 2; ok.awayS = 373; ok.awayLow = 3.85;
-  View warn = ok; warn.time = "no_fix"; warn.fix = false; warn.used = 0; warn.pwr = "no_supply"; warn.v = 0.9; warn.a = 0; warn.pps = "missing"; warn.rtc = "not_set"; warn.rtcSet = false; warn.env = "stale"; warn.c = -12.5; warn.rh = 100; warn.diffKnown = false; warn.why = "brownout"; warn.whyBad = true; warn.cellSt = "unsure"; warn.host = false; warn.cell = 3.9;
+  ok.store = "ok"; ok.storeN = 48960; ok.version = "0.7";
+  View warn = ok; warn.storeLost = 12; warn.time = "no_fix"; warn.fix = false; warn.used = 0; warn.pwr = "no_supply"; warn.v = 0.9; warn.a = 0; warn.pps = "missing"; warn.rtc = "not_set"; warn.rtcSet = false; warn.env = "stale"; warn.c = -12.5; warn.rh = 100; warn.diffKnown = false; warn.why = "brownout"; warn.whyBad = true; warn.cellSt = "unsure"; warn.host = false; warn.cell = 3.9;
   View old = ok; old.time = old.gps = old.env = old.pwr = old.rtc = old.pps = "stale"; old.diffKnown = false; old.a = -3.2; old.v = 26;  old.used = -1; old.why = "power glitch"; old.whyBad = true; old.host = false; old.alone = true; old.cell = 3.31; old.cellSt = "low"; old.awayN = 2; old.awayS = 86399; old.awayLow = 3.31;
-  View none; none.version = "0.6"; none.cell = 4.06; none.host = true;
+  old.store = "not_ours"; View none; none.version = "0.7"; none.cell = 4.06; none.host = true;
   View low = ok; low.cell = 3.21; low.cellSt = "low"; low.host = false; low.alone = true; low.pwr = "low"; low.v = 2.41; low.a = 0.5; low.rtcLow = true;
+  low.storeN = 16777215; low.storeLost = 4294967295u;
   View over = ok; over.pwr = "over_range"; over.v = 26; over.over = true; over.cell = 4.62; over.cellSt = "high";
   View oldOver = old; oldOver.over = true;
   // the first four go in the picture; the rest are only checked for size

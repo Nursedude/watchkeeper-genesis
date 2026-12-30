@@ -136,16 +136,19 @@ static void setRtc(const char *c) {
 #ifndef SAVE_S
 #define SAVE_S 60                                          // a build that measures the flash uses 1
 #endif
+#ifndef SAVE_ROOM
+#define SAVE_ROOM 0xFFFFFFFF                               // and 8192, so that every erase meets written flash
+#endif
 static Times took;
 struct Flash {
   const esp_partition_t *p = nullptr;
   static uint32_t since(int64_t t) { return (uint32_t)(esp_timer_get_time() - t); }
-  uint32_t size() { if (!p) p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr); return p ? p->size : 0; }
+  uint32_t size() { if (!p) p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr); return p ? min(p->size, (uint32_t)SAVE_ROOM) : 0; }
   bool read(uint32_t at, void *o, uint32_t n) { return p && esp_partition_read(p, at, o, n) == ESP_OK; }
   bool write(uint32_t at, const void *b, uint32_t n) { int64_t t = esp_timer_get_time(); bool ok = p && esp_partition_write(p, at, b, n) == ESP_OK; took.write = max(took.write, since(t)); return ok; }
   bool erase(uint32_t at) { int64_t t = esp_timer_get_time(); bool ok = p && esp_partition_erase_range(p, at, SECTOR) == ESP_OK; took.erase = max(took.erase, since(t)); took.erases++; return ok; }
 };
-static Flash flash; static Ring<Flash> ring(flash); static Turn turn; static Reading pending;
+static Flash flash; static Ring<Flash> ring(flash); static Turn turn; static Reading pending; static Handover hand;
 
 static void sendLine(char *s, int n);
 static void hostFeed() {
@@ -154,6 +157,11 @@ static void hostFeed() {
     char c = Serial.read();
     if (c == '\n') { b[n] = 0; if (!strncmp(b, "SETRTC ", 7)) setRtc(b);
       else if (!strncmp(b, "STORE", 5)) { static char o[512]; int k = storeLine(o, sizeof o - 2, ring, turn, took); if (k > 0) sendLine(o, k); }
+      else if (!strncmp(b, "SAVED ", 6)) hand.begin(ring, strtoul(b + 6, nullptr, 10));
+      else if (!strncmp(b, "CLEARSAVED ", 11)) {             // about 20 s without a live line
+        bool yes = clearAsked(b + 11, ring.last), ok = yes && ring.clear(); hand.on = false; if (ok) turn.due = 0;
+        static char o[96]; int k = snprintf(o, sizeof o - 2, "{\"clearsaved\":\"%s\"}", ok ? "ok" : yes ? "failed" : "refused"); sendLine(o, k);
+      }
       n = 0; }
     else if (n < sizeof b - 1) b[n++] = c;
   }
@@ -243,6 +251,9 @@ void loop() {
   gpsFeed(); hostFeed();
   if (knobFeed()) show();
   if (turn.go(now64(), rawAt)) ring.save(pending);
+  if (hand.on) {                                           // saved readings, only while the live line still has room
+    static char o[640]; if (away.out && away.counted) hand.on = false; else if (Serial.isConnected() && Serial.availableForWrite() >= 1700) { int k = hand.next(o, sizeof o - 2, ring); if (k > 0) sendLine(o, k); }
+  }
   if ((int32_t)(millis() - next) < 0) { delay(2); return; }
   next += 1000; if ((int32_t)(millis() - next) > 0) next = millis() + 1000;
   if ((int32_t)(millis() - envNext) >= 0) { envNext = millis() + 3000; if (envRead()) tEnv.hit(now64()); gpsFeed(); }
@@ -270,6 +281,7 @@ void loop() {
   w.used = countKnown(sg, tGga.st(T, 2500, 30000)) && used.length() ? (int)used.toInt() : -1;
   cell.hit(cellRead(), T); w.cell = cell.v; w.cellSt = cell.st(T); w.host = Serial.isPlugged();   // a computer; a plain charger does not count
   away.tick(w.host, T, w.cell); w.awayN = away.n; w.awayS = (long)(away.ms / 1000); w.awayLow = away.low; w.alone = away.out && away.counted;
+  w.store = ring.st; w.storeN = ring.last; w.storeLost = ring.lost;
   w.c = degC; w.rh = rh; w.v = pwr.v; w.a = pwr.a; w.over = pwr.over; w.shunt = SHUNT_OHM;
   w.rtcSet = rtcSet; w.rtcBatt = rtcBatt; w.rtcLow = rtcLow; strcpy(w.rtcUtc, rtcTime);
   w.seq = ++seq; w.upMs = T; w.page = (int)page; w.turns = turns; w.presses = presses; w.version = VERSION; w.why = resetWhy(); w.whyBad = resetBad(w.why);
