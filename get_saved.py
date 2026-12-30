@@ -71,8 +71,57 @@ def fetch(fd: int, after: int, most: float = 1800.0):
     return got, None, bad
 
 
+def add(path: str, got: list) -> None:
+    with open(path, "a") as f:
+        f.write("".join(t + "\n" for t in got))
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def clear(fd: int, newest: int) -> str:
+    """The board's answer to CLEARSAVED; empty = none came."""
+    os.write(fd, f"\nCLEARSAVED {newest}\n".encode())
+    for text in lines(fd, 60.0):
+        if text.startswith('{"clearsaved":'):
+            return text.removeprefix('{"clearsaved":"').removesuffix('"}')
+    return ""
+
+
+def turn(fd: int, path: str, after: int, flags: set) -> int:
+    """One fetch, and the clear if it was asked for. 3 = a new reading came in between: again."""
+    got, end, _ = fetch(fd, after)
+    if end is None:
+        print(f"NOT COMPLETE: the board stopped sending after {len(got)} readings; nothing was written. Try again")
+        return 2
+    if end["newest"] < after:
+        print(f"REFUSED: the file goes up to number {after}, the board only to {end['newest']}: another board, or it was erased. Use a new file")
+        return 1
+    print(f"{len(got)} of {end['sent']} new readings arrived; the board's newest is number {end['newest']}, its store says {end['st']}")
+    for k, says in (("damaged", "places on the board damaged, for example by a power cut"), ("other_version", "readings from another firmware version, not read"), ("unread", "places the board could not read")):
+        if end[k]:
+            print(f"{end[k]} {says}")
+    if len(got) != end["sent"]:
+        print("NOT COMPLETE: some were damaged on the way; nothing was written. Try again")
+        return 2
+    if got:
+        add(path, got)
+    unknown = end["st"] == "not_ours"
+    if unknown and "--erase-unknown" not in flags:
+        print("The board saves NOTHING: that part of its flash holds something else. --erase-unknown erases it, for good")
+        return 2
+    if not unknown and "--then-clear" not in flags:  # --erase-unknown never touches readings
+        return 0
+    if end["other_version"] or end["unread"]:
+        print("NOT CLEARED: the board holds readings that are not in the file")
+        return 2
+    says = clear(fd, end["newest"])
+    print(f"clear: the board says {says or 'nothing: UNKNOWN'}")
+    return {"ok": 0, "refused": 3}.get(says, 2)
+
+
 def main() -> int:
-    args = [a for a in sys.argv[1:] if a not in ("--then-clear", "--erase-unknown")]
+    flags = {a for a in sys.argv[1:] if a in ("--then-clear", "--erase-unknown")}
+    args = [a for a in sys.argv[1:] if a not in flags]
     if len(args) != 2:
         print(__doc__)
         return 1
@@ -81,62 +130,29 @@ def main() -> int:
     if why:
         print(f"REFUSED: {why}")
         return 1
+    fd = None
     try:
-        after = held(path)
+        for _ in range(3):  # the board refuses a clear while it holds a reading we have not seen
+            after = held(path)
+            if fd is None:
+                fd = open_port(port)
+            rc = turn(fd, path, after, flags)
+            if rc != 3:
+                return rc
+        print("NOT CLEARED: refused three times. The readings are in the file")
+        return 2
     except (ValueError, KeyError, TypeError) as e:
         print(f"REFUSED: the out file has something else in it: {e}")
         return 1
-    try:
-        fd = open_port(port)
     except InUse as e:
         print(f"REFUSED: {e}")
         return 1
     except OSError as e:
-        print(f"FAILED: could not open the port: {e}")
-        return 2
-    try:
-        got, end, _ = fetch(fd, after)
-        if end is None:
-            print(f"NOT COMPLETE: the board stopped sending after {len(got)} readings; nothing was written. Try again")
-            return 2
-        if end["newest"] < after:
-            print(f"REFUSED: the file goes up to number {after}, the board only to {end['newest']}: another board, or it was erased. Use a new file")
-            return 1
-        whole = len(got) == end["sent"]
-        if whole and got:
-            with open(path, "a") as f:
-                f.write("".join(t + "\n" for t in got))
-                f.flush()
-                os.fsync(f.fileno())
-        print(f"{len(got)} of {end['sent']} new readings arrived; the board's newest is number {end['newest']}, its store says {end['st']}")
-        for k, says in (("damaged", "places on the board damaged, for example by a power cut"), ("other_version", "readings from another firmware version, not read"), ("unread", "places the board could not read")):
-            if end[k]:
-                print(f"{end[k]} {says}")
-        if not whole:
-            print("NOT COMPLETE: some were damaged on the way; nothing was written. Try again")
-            return 2
-        unknown = end["st"] == "not_ours"
-        if unknown and "--erase-unknown" not in sys.argv:
-            print("The board saves NOTHING: that part of its flash holds something else. --erase-unknown erases it, for good")
-            return 2
-        if not unknown and "--then-clear" not in sys.argv:  # --erase-unknown never touches readings
-            return 0
-        if end["other_version"] or end["unread"]:
-            print("NOT CLEARED: the board holds readings that are not in the file")
-            return 2
-        # A reading saved since then changes the number, and the board refuses: run it again.
-        os.write(fd, f"\nCLEARSAVED {end['newest']}\n".encode())
-        for text in lines(fd, 60.0):
-            if text.startswith('{"clearsaved":'):
-                print(f"the board says: {text}")
-                return 0 if text == '{"clearsaved":"ok"}' else 2
-        print("UNKNOWN: no answer to the clear")
-        return 2
-    except OSError as e:
         print(f"NOT COMPLETE: {e}")
         return 2
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
 
 
 if __name__ == "__main__":

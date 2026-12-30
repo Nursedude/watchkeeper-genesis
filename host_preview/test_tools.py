@@ -145,7 +145,7 @@ class Port(PortCase):
 class Saved(PortCase):
     """get_saved.py against a pretend board that keeps some readings."""
 
-    def board_with(self, numbers, lose=(), spoil=(), newest=None, silent=False, clear="ok", **counts):
+    def board_with(self, numbers, lose=(), spoil=(), newest=None, silent=False, clear="ok", joins=(), **counts):
         def seal(d):
             body = json.dumps(d, separators=(",", ":"))[:-1]
             return f'{body},"crc":"{zlib.crc32(body.encode()):08x}"}}\r\n'.encode()
@@ -164,17 +164,23 @@ class Saved(PortCase):
                     if not word:
                         continue
                     self.asked.append(" ".join(word))
+                    if word[0] == "CLEARSAVED" and int(word[1]) != max(numbers, default=0):
+                        os.write(board, b'{"clearsaved":"refused"}\r\n')
+                        continue
                     if word[0] == "CLEARSAVED":
                         os.write(board, b'{"clearsaved":"%s"}\r\n' % clear.encode())
                         continue
                     send = [n for n in numbers if n > int(word[1])]
+                    top = max(numbers, default=0)
+                    if joins:
+                        numbers.append(joins.pop())      # saved while we were sending
                     for n in send:
                         os.write(board, seal({"seq": n, "up_ms": n * 1000}))   # the live line goes on in between
                         if n not in lose:
                             text = seal({"saved": {"n": n, "env": {"c": 21.6}}})
                             os.write(board, text.replace(b"21.6", b"2") if n in spoil else text)
                     if not silent:
-                        end = {"st": "ok", "after": int(word[1]), "newest": max(numbers, default=0) if newest is None else newest, "sent": len(send), "damaged": 0, "other_version": 0, "unread": 0}
+                        end = {"st": "ok", "after": int(word[1]), "newest": top if newest is None else newest, "sent": len(send), "damaged": 0, "other_version": 0, "unread": 0}
                         os.write(board, seal({"saved_end": {**end, **counts}}))
 
         t = threading.Thread(target=play)
@@ -217,6 +223,11 @@ class Saved(PortCase):
         self.board_with([1, 2])
         self.assertEqual(self.run_tool(get_saved, self.port, self.out, "--then-clear")[0], 0)
         self.assertEqual((self.numbers(), self.asked), ([1, 2], ["SAVED 0", "CLEARSAVED 2"]))
+
+    def test_a_reading_saved_meanwhile_is_fetched_before_the_clear(self):
+        self.board_with([1, 2], joins=[3])
+        self.assertEqual(self.run_tool(get_saved, self.port, self.out, "--then-clear")[0], 0)
+        self.assertEqual((self.numbers(), self.asked), ([1, 2, 3], ["SAVED 0", "CLEARSAVED 2", "SAVED 2", "CLEARSAVED 3"]))
 
     def test_a_refused_clear_is_said(self):
         self.board_with([1, 2], clear="refused")

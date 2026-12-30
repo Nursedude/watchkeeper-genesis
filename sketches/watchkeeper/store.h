@@ -173,7 +173,7 @@ static int savedLine(char *o, size_t n, const Reading &r) {
   if (r.rh10 != NK) snprintf(rh, sizeof rh, "%.1f", r.rh10 / 10.0);
   if (r.mv != NK) snprintf(v, sizeof v, "%.3f", r.mv / 1000.0);
   if (r.a10k != NK) snprintf(a, sizeof a, "%.4f", r.a10k / 10000.0);
-  if (r.cellMv != NK) snprintf(bv, sizeof bv, "%.2f", r.cellMv / 1000.0);
+  if (r.cellMv != NK) snprintf(bv, sizeof bv, "%.3f", r.cellMv / 1000.0);
   auto w = [](const char *s) { return s ? s : "unknown"; };
   int k = snprintf(o, n, "{\"saved\":{\"n\":%lu,\"start\":%lu,\"up_s\":%lu,\"reset\":\"%s\",\"utc\":%s,\"utc_from\":%s,\"time_st\":\"%s\",\"rtc_st\":\"%s\","
     "\"gps\":{\"st\":\"%s\",\"fix\":%s,\"seen\":%s,\"used\":%s,\"pps_st\":\"%s\"},\"env\":{\"st\":\"%s\",\"c\":%s,\"rh\":%s},\"power\":{\"st\":\"%s\",\"v\":%s,\"a\":%s},\"batt\":{\"st\":\"%s\",\"v\":%s,\"host\":%s}}",
@@ -191,7 +191,7 @@ struct Handover {
   // The next line, or 0 = nothing yet, look again soon. A few places at a time: it must not hold up the rest.
   template <class F> int next(char *o, size_t n, Ring<F> &g) {
     if (!on) return 0;
-    for (int i = 0; i < 16 && k < g.slots; i++, k++) {
+    for (int i = 0; i < 64 && k < g.slots; i++, k++) {
       uint8_t b[REC]; Slot s = g.f.read((base + k) % g.slots * REC, b, REC) ? look(b) : UNREAD;
       damaged += s == DAMAGED; other += s == OTHER; unread += s == UNREAD;
       if (s != GOOD) continue;
