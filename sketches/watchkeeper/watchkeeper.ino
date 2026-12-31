@@ -15,7 +15,7 @@
 #include <esp_partition.h>
 #include "store.h"
 
-#define VERSION "0.7-dev"
+#define VERSION "0.7"
 
 // as fitted 2026-12-23; encoder 12-27
 static const int KNOB_SW = 1, KNOB_A = 14, KNOB_B = 41;    // port 1 (order from upstream's Mini variant)
