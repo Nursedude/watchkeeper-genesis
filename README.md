@@ -33,7 +33,7 @@ there is no wiring diagram, so please do not rely on this page alone to build yo
 | Power monitor | the chip answers, and says `no_supply` with nothing connected | **a real supply**, so `low`, `over_range` and the volts and amps themselves |
 | Clock module | kept the time with the power off, and matched the GPS to the second (v0.4) | `not_set` since v0.5 |
 | Screen and knob | one click turns one page (v0.6) | a second board |
-| Saved readings (new in v0.7) | 11 minutes saving every second: no live reading lost, no GPS sentence damaged. 193 of 193 saved readings read back in order. A wrong clear number was refused | **the power cut by hand while it saves**; a night on battery; a flash that holds something else; a week |
+| Saved readings (new in v0.7) | 11 minutes saving every second: no live reading lost, no GPS sentence damaged. 720 saved in a 12 hour run, all equal to the live ones. **The power pulled by hand 19 times while it saved without a pause: no reported reading was lost.** With something else in the flash it saved nothing until told to | a cut that leaves a reading half written: none of the 19 did; a night on battery; a week |
 | Battery | 6 minutes with the USB out, no restart (an early v0.6 build), and 76 seconds on a later one; says `none` with no battery (v0.6 as released) | running it down to empty, `low`, a full charge, a second battery |
 
 The rules behind every state, and every screen page, are also tested on a computer with each change.
@@ -182,7 +182,7 @@ If `store` says `not_ours`, `--erase-unknown` erases what is there. Be sure you 
 
 - **Saved times come from the GPS, or from the clock module when the GPS has no time;** `utc_from` says which. With neither, the time is `null`, and the running number still gives the order.
 - **A clock drifts.** Ours gains 1.0 to 1.3 seconds a day, so set it now and then. The sample line above shows it 3 seconds ahead of the GPS, about 3 days after it was set.
-- **Each reading has its own checksum.** One cut short by a power failure is skipped, never guessed. We tested that with 6,000 pretend power cuts on a computer, not yet by hand.
+- **Each reading has its own checksum.** One cut short by a power failure is skipped, never guessed. We tested that with 6,000 pretend power cuts on a computer. We also pulled the power by hand 19 times: nothing was lost, but no cut left a half-written reading, so that case has only met the pretend ones.
 
 ## Build and flash
 
@@ -203,6 +203,9 @@ Then:
 arduino-cli compile -b esp32:esp32:axiometa_genesis_one sketches/watchkeeper
 arduino-cli upload  -b esp32:esp32:axiometa_genesis_one -p /dev/serial/by-id/<your board> sketches/watchkeeper
 ```
+
+The sketch does not need the board's extra memory (PSRAM). With it turned off, `PSRAM=disabled`, ours ran
+for 90 seconds with every report whole. The builds we test have it on, as the board comes.
 
 **Set the clock once** after the first flash, or its page says NOT SET. List your board first,
 as shown in the next section:
