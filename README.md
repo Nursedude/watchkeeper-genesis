@@ -33,8 +33,8 @@ there is no wiring diagram, so please do not rely on this page alone to build yo
 | Power monitor | the chip answers, and says `no_supply` with nothing connected | **a real supply**, so `low`, `over_range` and the volts and amps themselves |
 | Clock module | kept the time with the power off, and matched the GPS to the second (v0.4) | `not_set` since v0.5 |
 | Screen and knob | one click turns one page (v0.6) | a second board |
-| Saved readings (new in v0.7) | 11 minutes saving every second: no live reading lost, no GPS sentence damaged. 720 saved in a 12 hour run, all equal to the live ones. **The power pulled by hand 19 times while it saved without a pause: no reported reading was lost.** With something else in the flash it saved nothing until told to | a cut that leaves a reading half written: none of the 19 did; a night on battery; a week |
-| Battery | 6 minutes with the USB out, no restart (an early v0.6 build), and 76 seconds on a later one; says `none` with no battery (v0.6 as released) | running it down to empty, `low`, a full charge, a second battery |
+| Saved readings (new in v0.7) | 11 minutes saving every second: no live reading lost, no GPS sentence damaged. 720 saved in a 12 hour run, all equal to the live ones. **The power pulled by hand 19 times while it saved without a pause: no reported reading was lost.** With something else in the flash it saved nothing until told to. A night on battery: one reading a minute for 15 hours, none missing | a cut that leaves a reading half written: none of the 19 did; a week |
+| Battery | **15 hours 9 minutes on one 1800 mAh cell, from 4.08 V until it was empty, no restart (v0.7).** `low` came 2 hours 11 minutes before the end. Says `none` with no battery (v0.6 as released) | a full charge, a second battery, the current it draws |
 
 The rules behind every state, and every screen page, are also tested on a computer with each change.
 What changed in each version is in the [version history](#version-history).
@@ -66,11 +66,15 @@ battery in, pulling the USB does not turn the board off. Check which way round t
 
 The clock module also needs its battery.
 
-**It stops when its USB power stops.** Today it is powered by the computer it watches, so if
-that computer loses power, Watchkeeper goes dark with it. The Genesis One can take a battery: with
-a LiPo cell fitted, ours ran for six minutes with the USB out and did not restart. Longer runs
-are still to do. From v0.7 it also [keeps its readings](#readings-kept-on-the-board) while no
-computer is listening.
+**Without a battery it stops when its USB power stops.** It is powered by the computer it
+watches, so if that computer loses power, Watchkeeper goes dark with it. The Genesis One can take a
+battery: on one 1800 mAh LiPo cell ours ran for 15 hours 9 minutes with the USB out and did not
+restart. From v0.7 it also [keeps its readings](#readings-kept-on-the-board) while no computer is
+listening.
+
+**It does not switch itself off on an empty battery.** Ours ran the cell down to 2.3 V, went dark,
+and then started again by itself four times in an hour, for a minute or two each time. That is hard
+on a battery. Use a cell with its own protection circuit, and plug the USB in when it says `low`.
 
 ### What it costs
 
@@ -136,7 +140,7 @@ Genesis One's connector, for example
 |---|---|
 | `ok` | 3.4 to 4.4 V, and steady |
 | `unsure` | the first 15 s, or 15 s after a sudden drop, such as the USB being pulled or a tired battery sagging |
-| `none` | under 2.5 V, or the line is above 3.8 V and keeps dropping by 0.06 V or more: that is the charger with no battery |
+| `none` | under 2.5 V, which can also be a battery that is empty, or the line is above 3.8 V and keeps dropping by 0.06 V or more: that is the charger with no battery |
 | `low`, `high` | under 3.4 V; over 4.4 V, more than one cell can give |
 
 With USB in and no battery, the charger alone shows a healthy-looking 4 V. The steadiness test
