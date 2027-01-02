@@ -28,7 +28,7 @@ there is no wiring diagram, so please do not rely on this page alone to build yo
 
 | Part | Tried on the real board | Not tried yet |
 |---|---|---|
-| Data line | 24 hours, 86,400 of 86,400 readings (v0.1); 6 hours, 21,600 of 21,600, none damaged (v0.5, and again on v0.6) | a week without a break |
+| Data line | 24 hours, 86,400 of 86,400 readings (v0.1); 6 hours, 21,600 of 21,600, none damaged (v0.5, and again on v0.6 and v0.7) | a week without a break |
 | GPS, clock, climate, power chip | read ok; each one pulled out by hand until it said missing (v0.1 to v0.3). **Plugging the GPS back in with the power on restarted the board once** | pulling them out again on v0.5 or v0.6 |
 | Power monitor | the chip answers, and says `no_supply` with nothing connected | **a real supply**, so `low`, `over_range` and the volts and amps themselves |
 | Clock module | kept the time with the power off, and matched the GPS to the second (v0.4) | `not_set` since v0.5 |
@@ -97,16 +97,16 @@ clock at $5.49 in one place. Memory chips have gone up a lot this year, and boar
 ## One line of output
 
 ```json
-{"v":"0.7-dev","schema":1,"seq":6889,"up_ms":6899443,"reset":"usb reset",
- "gps":{"st":"ok","age_ms":309,"fix":true,"seen":28,"used":22,"bad":41,"pps":6899,"pps_st":"ok","pps_age_ms":351,"raw_bytes":7220463,"reopens":0},
- "time":{"st":"ok","age_ms":309,"utc":"2026-12-30T04:47:19.00Z"},
- "env":{"st":"ok","age_ms":2,"c":19.7,"rh":69.8},
- "power":{"st":"no_supply","age_ms":1,"v":0.900,"a":-0.0001,"shunt_ohm":0.10},
- "rtc":{"st":"ok","age_ms":0,"set":true,"battery_on":true,"battery_low":false,"time":"2026-12-30T04:47:22"},
+{"v":"0.7","schema":1,"seq":21674,"up_ms":21678674,"reset":"power on",
+ "gps":{"st":"ok","age_ms":385,"fix":true,"seen":26,"used":18,"bad":0,"pps":21639,"pps_st":"ok","pps_age_ms":421,"raw_bytes":23121007,"reopens":0},
+ "time":{"st":"ok","age_ms":385,"utc":"2027-01-01T23:53:50.00Z"},
+ "env":{"st":"ok","age_ms":3,"c":23.1,"rh":61.5},
+ "power":{"st":"no_supply","age_ms":2,"v":0.896,"a":0.0002,"shunt_ohm":0.10},
+ "rtc":{"st":"ok","age_ms":1,"set":true,"battery_on":true,"battery_low":false,"time":"2027-01-01T23:53:56"},
  "batt":{"st":"ok","v":4.10,"host":true,"away_n":0,"away_s":null,"away_min_v":null},
- "store":{"st":"ok","last":951,"lost":0},
+ "store":{"st":"ok","last":4803,"lost":0},
  "ui":{"page":0,"turns":0,"presses":0},
- "crc":"de422cc2"}
+ "crc":"92b37ff8"}
 ```
 
 It is one line on the wire; it is broken up here to fit. A missing value is `null`, never 0.
@@ -166,7 +166,7 @@ clock was `ok` with no time; it is now `not_set`.
 
 ## Readings kept on the board
 
-*In test, not released.* Once a minute the board saves what it knows in its own flash: the time,
+Once a minute the board saves what it knows in its own flash: the time,
 every state and every value, and why and when it last started. That goes on when the computer is
 off or the cable is out, for as long as the board has power. It keeps at least the newest 49,024
 readings, about 34 days, then writes over the oldest. **Position is never saved.**
@@ -185,7 +185,7 @@ sentences are cut short, so `bad` goes up.
 If `store` says `not_ours`, `--erase-unknown` erases what is there. Be sure you do not want it.
 
 - **Saved times come from the GPS, or from the clock module when the GPS has no time;** `utc_from` says which. With neither, the time is `null`, and the running number still gives the order.
-- **A clock drifts.** Ours gains 1.0 to 1.3 seconds a day, so set it now and then. The sample line above shows it 3 seconds ahead of the GPS, about 3 days after it was set.
+- **A clock drifts.** Ours gains 1.0 to 1.3 seconds a day, so set it now and then. The sample line above shows it 6 seconds ahead of the GPS, about 6 days after it was set.
 - **Each reading has its own checksum.** One cut short by a power failure is skipped, never guessed. We tested that with 6,000 pretend power cuts on a computer. We also pulled the power by hand 19 times: nothing was lost, but no cut left a half-written reading, so that case has only met the pretend ones.
 
 ## Build and flash
@@ -269,13 +269,16 @@ sketches and "we tried that, it did not work" are all welcome: please open an is
 - A case: see above.
 - How accurate the GPS pulse is.
 - Whether the power monitor's volts and amps are right: not compared with a meter.
+- Whether the battery volts, the temperature and the humidity are right: not compared with anything we
+  trust. They are steady: within a minute they typically move by 0.04 V with the USB in, 0.1 C and 0.2 %.
+  Steady is not the same as correct.
 - Switching anything. It only watches.
 
 ## Version history
 
 | Version | Made on | What changed |
 |---|---|---|
-| **0.7** | not released | Saves one reading a minute on the board, so a missing computer or a pulled cable no longer means a gap. `get_saved.py` fetches them. New `store` block. |
+| **0.7** | 2027-01-01 | Saves one reading a minute on the board, so a missing computer or a pulled cable no longer means a gap. `get_saved.py` fetches them. New `store` block. |
 | **0.6** | 2026-12-29 | The board's own battery: a `batt` block and a screen page. One knob click now turns one page; it took two. The main page shows the battery, and whether a computer is connected. The power page is now called EXT POWER. |
 | **0.5** | 2026-12-29 | Every line ends in a checksum, because a line could lose its middle and still look right. New states `not_set` and `over_range`. Every block has an age, and the line has a `schema` number. A sensor dead for 49 days could read ok for a moment; fixed. Lines from v0.4 are not accepted by the new tools. |
 | **0.4** | 2026-12-27 | First public version. The board says why it last restarted. |
