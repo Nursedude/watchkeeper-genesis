@@ -178,8 +178,10 @@ python3 get_saved.py /dev/serial/by-id/<your board> saved.jsonl
 ```
 
 Run it again later and it adds only what is new. It writes nothing unless every reading arrived
-whole. To empty the board afterwards, add `--then-clear`: it erases only after everything is safely in
-the file. Clearing takes about 8 seconds. In that time there are no live lines, and some GPS
+whole. One file belongs to one board: if the board's readings are not the ones in the file, it refuses,
+and you use a new file. To empty the board afterwards, add `--then-clear`: it fetches everything the
+board holds once more, and erases only if every reading is in the file, word for word. About 4,000
+readings took 18 seconds to fetch on ours. Clearing takes about 8 seconds. In that time there are no live lines, and some GPS
 sentences are cut short, so `bad` goes up.
 
 If `store` says `not_ours`, `--erase-unknown` erases what is there. Be sure you do not want it.

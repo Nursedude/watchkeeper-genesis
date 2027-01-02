@@ -145,7 +145,7 @@ class Port(PortCase):
 class Saved(PortCase):
     """get_saved.py against a pretend board that keeps some readings."""
 
-    def board_with(self, numbers, lose=(), spoil=(), newest=None, silent=False, clear="ok", joins=(), **counts):
+    def board_with(self, numbers, lose=(), spoil=(), newest=None, silent=False, clear="ok", joins=(), c=21.6, **counts):
         def seal(d):
             body = json.dumps(d, separators=(",", ":"))[:-1]
             return f'{body},"crc":"{zlib.crc32(body.encode()):08x}"}}\r\n'.encode()
@@ -177,7 +177,7 @@ class Saved(PortCase):
                     for n in send:
                         os.write(board, seal({"seq": n, "up_ms": n * 1000}))   # the live line goes on in between
                         if n not in lose:
-                            text = seal({"saved": {"n": n, "env": {"c": 21.6}}})
+                            text = seal({"saved": {"n": n, "env": {"c": c}}})
                             os.write(board, text.replace(b"21.6", b"2") if n in spoil else text)
                     if not silent:
                         end = {"st": "ok", "after": int(word[1]), "newest": top if newest is None else newest, "sent": len(send), "damaged": 0, "other_version": 0, "unread": 0}
@@ -201,7 +201,69 @@ class Saved(PortCase):
         have.append(6)
         self.assertEqual(self.run_tool(get_saved, self.port, self.out)[0], 0)
         self.assertEqual(self.numbers(), [3, 4, 5, 6])
-        self.assertEqual(self.asked, ["SAVED 0", "SAVED 5"])
+        self.assertEqual(self.asked, ["SAVED 0", "SAVED 0"])
+
+    def test_asks_again_only_for_the_last_ones_it_has(self):
+        have = list(range(1, 101))
+        self.board_with(have)
+        self.run_tool(get_saved, self.port, self.out)
+        have.append(101)
+        rc, out = self.run_tool(get_saved, self.port, self.out)
+        self.assertEqual((rc, self.numbers(), self.asked), (0, list(range(1, 102)), ["SAVED 0", "SAVED 40"]))
+        self.assertIn("1 new readings arrived, 60 were", out)
+
+    def file_with(self, numbers, c=21.6, newline=True):
+        text = ""
+        for n in numbers:
+            body = json.dumps({"saved": {"n": n, "env": {"c": c}}}, separators=(",", ":"))[:-1]
+            text += f'{body},"crc":"{zlib.crc32(body.encode()):08x}"}}\n'
+        pathlib.Path(self.out).write_text(text if newline else text[:-1])
+        return pathlib.Path(self.out).read_text()
+
+    def test_other_readings_under_the_same_numbers_are_refused_and_never_cleared(self):
+        for flags in ([], ["--then-clear"]):
+            with self.subTest(flags):
+                self.setUp()
+                self.board_with(list(range(1, 31)), c=19.9)
+                was = self.file_with(range(1, 21))
+                rc, out = self.run_tool(get_saved, self.port, self.out, *flags)
+                self.assertEqual((rc, pathlib.Path(self.out).read_text(), self.asked), (1, was, ["SAVED 0"]))
+                self.assertIn("number 1 is not the one in the file", out)
+
+    def test_a_reading_the_file_never_had_is_not_cleared(self):
+        self.board_with(list(range(1, 200)))
+        was = self.file_with([1] + list(range(3, 200)))       # number 2 is missing, far below the last 60
+        rc, _ = self.run_tool(get_saved, self.port, self.out, "--then-clear")
+        self.assertEqual((rc, pathlib.Path(self.out).read_text(), self.asked), (1, was, ["SAVED 0"]))
+
+    def test_a_store_that_did_not_open_is_not_complete_and_never_cleared(self):
+        for st in ("failed", "off"):
+            for flag in ("--then-clear", "--erase-unknown"):
+                with self.subTest((st, flag)):
+                    self.setUp()
+                    self.board_with([1, 2], st=st)
+                    rc, out = self.run_tool(get_saved, self.port, self.out, flag)
+                    self.assertEqual((rc, self.numbers(), self.asked), (2, [1, 2], ["SAVED 0"]))
+                    self.assertIn("may hold more", out)
+
+    def test_after_a_clear_the_same_file_goes_on(self):
+        self.board_with([21, 22])
+        self.file_with(range(1, 21))
+        self.assertEqual(self.run_tool(get_saved, self.port, self.out, "--then-clear")[0], 0)
+        self.assertEqual((self.numbers(), self.asked), (list(range(1, 23)), ["SAVED 0", "CLEARSAVED 22"]))
+
+    def test_a_file_without_its_last_newline_keeps_its_lines_apart(self):
+        self.board_with([1, 2, 3])
+        self.file_with([1, 2], newline=False)
+        self.assertEqual(self.run_tool(get_saved, self.port, self.out, "--then-clear")[0], 0)
+        self.assertEqual(self.numbers(), [1, 2, 3])
+
+    def test_what_did_not_reach_the_disk_is_not_cleared(self):
+        real, get_saved.add = get_saved.add, lambda path, got: real(path, got[:-1])
+        self.addCleanup(setattr, get_saved, "add", real)
+        self.board_with([1, 2])
+        self.assertEqual(self.run_tool(get_saved, self.port, self.out, "--then-clear")[0], 2)
+        self.assertEqual(self.asked, ["SAVED 0"])
 
     def test_one_lost_or_damaged_on_the_way_is_not_complete_and_never_cleared(self):
         for fault in ({"lose": [2]}, {"spoil": [2]}):
@@ -227,7 +289,7 @@ class Saved(PortCase):
     def test_a_reading_saved_meanwhile_is_fetched_before_the_clear(self):
         self.board_with([1, 2], joins=[3])
         self.assertEqual(self.run_tool(get_saved, self.port, self.out, "--then-clear")[0], 0)
-        self.assertEqual((self.numbers(), self.asked), ([1, 2, 3], ["SAVED 0", "CLEARSAVED 2", "SAVED 2", "CLEARSAVED 3"]))
+        self.assertEqual((self.numbers(), self.asked), ([1, 2, 3], ["SAVED 0", "CLEARSAVED 2", "SAVED 0", "CLEARSAVED 3"]))
 
     def test_a_refused_clear_is_said(self):
         self.board_with([1, 2], clear="refused")
@@ -259,7 +321,7 @@ class Saved(PortCase):
         body = '{"saved":{"n":90}'
         pathlib.Path(self.out).write_text(f'{body},"crc":"{zlib.crc32(body.encode()):08x}"}}\n')
         rc, out = self.run_tool(get_saved, self.port, self.out, "--then-clear")
-        self.assertEqual((rc, self.numbers(), self.asked), (1, [90], ["SAVED 90"]))
+        self.assertEqual((rc, self.numbers(), self.asked), (1, [90], ["SAVED 0"]))
 
 
 if __name__ == "__main__":

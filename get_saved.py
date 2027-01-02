@@ -8,9 +8,11 @@
 
 Adds one line per reading to the out file: {"saved": {...}, "crc": "..."}, as the board sent
 it. Run it again later and it fetches only what is new. Nothing on the board changes, except
-with --then-clear: that erases the board's copy, only after every reading arrived whole and
-is on the disk. --erase-unknown is for a board that says "not_ours": that part of its flash
+with --then-clear: that fetches ALL the board holds once more, and erases its copy only if every
+reading is in the file on the disk, word for word, and the board says its store is ok. --erase-unknown is for a board that says "not_ours": that part of its flash
 holds something that is not our readings, and the board saves nothing until it is erased. Stop log_board.py first: one program at a time can read the port.
+A file belongs to one board and one run of numbers. If the board's readings are not the ones in
+the file, it is refused: use a new file.
 Exit 0 = everything the board has is in the file, 1 = refused, 2 = not complete, or UNKNOWN.
 """
 import json
@@ -24,17 +26,21 @@ from read_board import InUse, damage, open_port, refusal
 QUIET = 20.0  # seconds without any line before we give up
 
 
-def held(path: str) -> int:
-    """The highest reading number in the file; 0 = none. A damaged line in it raises ValueError."""
-    top = 0
+OVERLAP = 60  # so many readings we already have are fetched again, to see that they are the same ones
+
+
+def held(path: str) -> dict:
+    """The readings in the file, number: text. A damaged line, or one number with two readings, raises ValueError."""
+    have = {}
     if os.path.exists(path):
         with open(path) as f:
             for n, text in enumerate(f, 1):
                 why = damage(text.strip())
                 if why:
                     raise ValueError(f"{path} line {n}: {why}")
-                top = max(top, json.loads(text)["saved"]["n"])
-    return top
+                if have.setdefault(json.loads(text)["saved"]["n"], text.strip()) != text.strip():
+                    raise ValueError(f"{path} line {n}: another reading with the same number")
+    return have
 
 
 def lines(fd: int, wait: float):
@@ -72,8 +78,12 @@ def fetch(fd: int, after: int, most: float = 1800.0):
 
 
 def add(path: str, got: list) -> None:
-    with open(path, "a") as f:
-        f.write("".join(t + "\n" for t in got))
+    with open(path, "ab+") as f:
+        if f.tell():
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":        # cut short after its last line: do not join two readings
+                f.write(b"\n")
+        f.write("".join(t + "\n" for t in got).encode())
         f.flush()
         os.fsync(f.fileno())
 
@@ -87,24 +97,34 @@ def clear(fd: int, newest: int) -> str:
     return ""
 
 
-def turn(fd: int, path: str, after: int, flags: set) -> int:
+def turn(fd: int, path: str, have: dict, flags: set) -> int:
     """One fetch, and the clear if it was asked for. 3 = a new reading came in between: again."""
-    got, end, _ = fetch(fd, after)
+    top = max(have, default=0)
+    got, end, _ = fetch(fd, 0 if "--then-clear" in flags else max(0, top - OVERLAP))
     if end is None:
         print(f"NOT COMPLETE: the board stopped sending after {len(got)} readings; nothing was written. Try again")
         return 2
-    if end["newest"] < after:
-        print(f"REFUSED: the file goes up to number {after}, the board only to {end['newest']}: another board, or it was erased. Use a new file")
+    numbers = [json.loads(t)["saved"]["n"] for t in got]
+    strange = [n for n, t in zip(numbers, got) if n <= top and have.get(n) != t]
+    if strange:
+        print(f"REFUSED: the board's reading number {strange[0]} is not the one in the file: another board, or its numbers started again. Nothing was written or erased. Use a new file")
         return 1
-    print(f"{len(got)} of {end['sent']} new readings arrived; the board's newest is number {end['newest']}, its store says {end['st']}")
+    if end["newest"] < top and end["st"] in ("ok", "not_ours"):
+        print(f"REFUSED: the file goes up to number {top}, the board only to {end['newest']}: another board, or it was erased. Use a new file")
+        return 1
+    new = [t for n, t in zip(numbers, got) if n > top]
+    print(f"{len(new)} new readings arrived, {len(got) - len(new)} were in the file already; the board's newest is number {end['newest']}, its store says {end['st']}")
     for k, says in (("damaged", "places on the board damaged, for example by a power cut"), ("other_version", "readings from another firmware version, not read"), ("unread", "places the board could not read")):
         if end[k]:
             print(f"{end[k]} {says}")
     if len(got) != end["sent"]:
         print("NOT COMPLETE: some were damaged on the way; nothing was written. Try again")
         return 2
-    if got:
-        add(path, got)
+    if new:
+        add(path, new)
+    if end["st"] not in ("ok", "not_ours"):
+        print(f"NOT COMPLETE: the board's store says {end['st']}, so it may hold more than it sent. Nothing was erased. Start the board again, then try again")
+        return 2
     unknown = end["st"] == "not_ours"
     if unknown and "--erase-unknown" not in flags:
         print("The board saves NOTHING: that part of its flash holds something else. --erase-unknown erases it, for good")
@@ -113,6 +133,9 @@ def turn(fd: int, path: str, after: int, flags: set) -> int:
         return 0
     if end["other_version"] or end["unread"]:
         print("NOT CLEARED: the board holds readings that are not in the file")
+        return 2
+    if not set(got) <= set(held(path).values()):         # from the disk, not from what we think we wrote
+        print("NOT CLEARED: not every reading of the board is in the file")
         return 2
     says = clear(fd, end["newest"])
     print(f"clear: the board says {says or 'nothing: UNKNOWN'}")
@@ -133,10 +156,10 @@ def main() -> int:
     fd = None
     try:
         for _ in range(3):  # the board refuses a clear while it holds a reading we have not seen
-            after = held(path)
+            have = held(path)
             if fd is None:
                 fd = open_port(port)
-            rc = turn(fd, path, after, flags)
+            rc = turn(fd, path, have, flags)
             if rc != 3:
                 return rc
         print("NOT CLEARED: refused three times. The readings are in the file")
